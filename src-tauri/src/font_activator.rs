@@ -426,7 +426,7 @@ mod platform_os {
 mod platform_os {
     use std::ffi::OsStr;
     use std::os::windows::ffi::OsStrExt;
-    use std::path::Path;
+    use std::path::{Path, PathBuf};
     use std::ptr;
     use windows_sys::Win32::Foundation::ERROR_SUCCESS;
     use windows_sys::Win32::Graphics::Gdi::{AddFontResourceW, RemoveFontResourceW};
