@@ -29,7 +29,11 @@ export const WaterfallView: React.FC<WaterfallViewProps> = ({
     if (activeFont.adobeKitId) {
       ensureAdobeKitStylesheet(activeFont.adobeKitId);
     } else if (!activeFont.isCustomUpload && activeFont.libraryId === 'lib-google') {
-      ensureGoogleFontLoaded(activeFont.name, activeFont.styles);
+      ensureGoogleFontLoaded(
+        activeFont.name,
+        activeFont.styles,
+        activeFont.isVariable && activeFont.openTypeFeatures.includes('wght'),
+      );
     }
   }, [activeFont]);
 

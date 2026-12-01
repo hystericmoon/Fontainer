@@ -254,8 +254,17 @@ test('getWeightLabel and resolvePreviewWeight handle variable and static familie
   assert.deepEqual(getWeightLabel(400), { name: 'Regular', short: 'Reg' });
   assert.deepEqual(getWeightLabel(700), { name: 'Bold', short: 'Bold' });
 
-  // Variable font keeps exact requested weight
+  // Variable font keeps exact requested weight (clamped to style range when multiple weights exist)
   assert.equal(resolvePreviewWeight(SAMPLE_FONTS[0], 600), 600);
+  // Variable font without wght axis snaps to available static weight
+  const nonWeightVar = {
+    ...SAMPLE_FONTS[0],
+    openTypeFeatures: ['liga', 'EDPT'],
+    styles: [
+      { id: 'n-400', name: 'Regular', weight: 400, italic: false, postScriptName: 'Nabla-Regular', activated: false, fileSizeKb: 0 },
+    ],
+  };
+  assert.equal(resolvePreviewWeight(nonWeightVar, 700), 400);
   // Static font (400 & 700) snaps to nearest available style weight
   const staticFont = { ...SAMPLE_FONTS[1], isVariable: false };
   assert.equal(resolvePreviewWeight(staticFont, 300), 400);

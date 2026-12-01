@@ -406,7 +406,21 @@ export function getWeightLabel(weight: number): { name: string; short: string } 
  */
 export function resolvePreviewWeight(font: FontFamily, targetWeight: number): number {
   const clamped = Math.min(900, Math.max(100, targetWeight));
-  if (font.isVariable || font.styles.length === 0) return clamped;
+  if (font.styles.length === 0) return clamped;
+
+  const supportsVariableWeight =
+    font.isVariable &&
+    (font.openTypeFeatures.includes('wght') || font.styles.some((s) => s.weight !== 400));
+
+  if (supportsVariableWeight) {
+    const weights = font.styles.map((s) => s.weight);
+    const minW = Math.min(...weights);
+    const maxW = Math.max(...weights);
+    if (minW < maxW) {
+      return Math.min(maxW, Math.max(minW, clamped));
+    }
+    return clamped;
+  }
 
   let bestWeight = font.styles[0].weight;
   let bestDist = Math.abs(bestWeight - clamped);

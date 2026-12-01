@@ -79,7 +79,11 @@ const FontRowComponent: React.FC<FontRowProps> = ({
       } else if (font.isCustomUpload) {
         void ensureCustomFontLoaded(font.id, font.name);
       } else if (font.libraryId === 'lib-google') {
-        ensureGoogleFontLoaded(font.name, font.styles);
+        ensureGoogleFontLoaded(
+          font.name,
+          font.styles,
+          font.isVariable && font.openTypeFeatures.includes('wght'),
+        );
       }
     };
 

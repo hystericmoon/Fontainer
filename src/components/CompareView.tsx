@@ -35,7 +35,11 @@ export const CompareView: React.FC<CompareViewProps> = ({
       if (font.adobeKitId) {
         ensureAdobeKitStylesheet(font.adobeKitId);
       } else if (!font.isCustomUpload && font.libraryId === 'lib-google') {
-        ensureGoogleFontLoaded(font.name, font.styles);
+        ensureGoogleFontLoaded(
+          font.name,
+          font.styles,
+          font.isVariable && font.openTypeFeatures.includes('wght'),
+        );
       }
     }
   }, [pinnedFonts]);

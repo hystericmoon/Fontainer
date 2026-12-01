@@ -212,6 +212,32 @@ function buildEtag(seed: string): string {
   return `W/"${hash}"`;
 }
 
+function expandGoogleWeightVariants(
+  rawVariants: string[],
+  axes?: Array<{ tag: string; start?: number; end?: number; min?: number; max?: number }>,
+): string[] {
+  const seen = new Set(rawVariants.map((v) => String(v)));
+  const wghtAxis = axes?.find((a) => a.tag === 'wght');
+  if (wghtAxis) {
+    const rawMin = wghtAxis.start ?? wghtAxis.min;
+    const rawMax = wghtAxis.end ?? wghtAxis.max;
+    if (typeof rawMin === 'number' && typeof rawMax === 'number' && rawMax >= rawMin) {
+      const minW = Math.max(100, Math.ceil(rawMin / 100) * 100);
+      const maxW = Math.min(900, Math.floor(rawMax / 100) * 100);
+      const hasItalic = rawVariants.some(
+        (v) => String(v).toLowerCase().includes('italic') || String(v).toLowerCase().includes('i'),
+      );
+      for (let w = minW; w <= maxW; w += 100) {
+        seen.add(w === 400 ? 'regular' : String(w));
+        if (hasItalic) {
+          seen.add(w === 400 ? 'italic' : `${w}italic`);
+        }
+      }
+    }
+  }
+  return seen.size > 0 ? Array.from(seen) : ['regular'];
+}
+
 async function loadGoogleFontsFromUpstream(): Promise<CachedCatalog> {
   const apiKey = (process.env.GOOGLE_FONTS_API_KEY || '').trim();
   if (apiKey) {
@@ -225,7 +251,7 @@ async function loadGoogleFontsFromUpstream(): Promise<CachedCatalog> {
             category?: string;
             variants?: string[];
             subsets?: string[];
-            axes?: Array<{ tag: string }>;
+            axes?: Array<{ tag: string; start?: number; end?: number }>;
             version?: string;
             lastModified?: string;
           }>;
@@ -234,7 +260,7 @@ async function loadGoogleFontsFromUpstream(): Promise<CachedCatalog> {
           family: item.family,
           category: item.category || 'sans-serif',
           designer: 'Google Fonts Foundry',
-          variants: item.variants || ['regular'],
+          variants: expandGoogleWeightVariants(item.variants || ['regular'], item.axes),
           subsets: item.subsets || ['latin'],
           axes: (item.axes || []).map((a) => a.tag),
           version: item.version || 'v1',
@@ -246,7 +272,7 @@ async function loadGoogleFontsFromUpstream(): Promise<CachedCatalog> {
           return {
             fetchedAt: Date.now(),
             source: 'google-webfonts-api',
-            etag: buildEtag(`wf:${items.length}:${items[0].family}:${items[items.length - 1].lastModified}`),
+            etag: buildEtag(`wf2:${items.length}:${items[0].family}:${items[items.length - 1].lastModified}`),
             items,
           };
         }
@@ -273,7 +299,7 @@ async function loadGoogleFontsFromUpstream(): Promise<CachedCatalog> {
       category?: string;
       designers?: string[];
       subsets?: string[];
-      axes?: Array<{ tag: string }>;
+      axes?: Array<{ tag: string; min?: number; max?: number }>;
       fonts?: Record<string, unknown>;
       lastModified?: string;
       popularity?: number;
@@ -289,7 +315,7 @@ async function loadGoogleFontsFromUpstream(): Promise<CachedCatalog> {
       family: f.family,
       category: f.category || 'Sans Serif',
       designer: f.designers && f.designers.length > 0 ? f.designers.join(', ') : 'Google Fonts Contributor',
-      variants: Object.keys(f.fonts || { '400': {} }),
+      variants: expandGoogleWeightVariants(Object.keys(f.fonts || { '400': {} }), f.axes),
       subsets: (f.subsets || ['latin']).filter((s) => s !== 'menu'),
       axes: (f.axes || []).map((a) => a.tag),
       version: 'Live',
@@ -301,7 +327,7 @@ async function loadGoogleFontsFromUpstream(): Promise<CachedCatalog> {
   return {
     fetchedAt: Date.now(),
     source: 'google-fonts-metadata',
-    etag: buildEtag(`meta:${items.length}:${items[0]?.family ?? ''}:${items[items.length - 1]?.lastModified ?? ''}`),
+    etag: buildEtag(`meta2:${items.length}:${items[0]?.family ?? ''}:${items[items.length - 1]?.lastModified ?? ''}`),
     items,
   };
 }

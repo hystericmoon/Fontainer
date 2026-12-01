@@ -73,7 +73,9 @@ interface SidebarProps {
   onToggleSessionOnlyMode?: () => void;
   onOpenOsFontsFolder?: () => void;
   desktopUpdate?: DesktopUpdateInfo | null;
+  checkingUpdates?: boolean;
   updateProgress?: number | null;
+  onCheckForUpdates?: () => void;
   onInstallDesktopUpdate?: () => void;
   user: User | null;
   cloudSynced: boolean;
@@ -120,7 +122,9 @@ export const Sidebar: React.FC<SidebarProps> = ({
   onToggleSessionOnlyMode,
   onOpenOsFontsFolder,
   desktopUpdate = null,
+  checkingUpdates = false,
   updateProgress = null,
+  onCheckForUpdates,
   onInstallDesktopUpdate,
   user,
   cloudSynced,
@@ -648,6 +652,24 @@ export const Sidebar: React.FC<SidebarProps> = ({
             </span>
             <span className="text-[10px] font-code shrink-0">
               {updateProgress !== null ? 'Restart' : 'Install'}
+            </span>
+          </button>
+        )}
+        {isDesktop && !desktopUpdate && onCheckForUpdates && (
+          <button
+            type="button"
+            disabled={checkingUpdates}
+            onClick={onCheckForUpdates}
+            className="w-full flex items-center justify-between px-2.5 py-1.5 rounded-lg text-[12px] text-neutral-600 dark:text-neutral-400 hover:bg-black/[0.05] dark:hover:bg-white/[0.07] hover:text-neutral-900 dark:hover:text-neutral-100 transition-colors cursor-pointer disabled:opacity-60"
+          >
+            <span className="flex items-center gap-2 min-w-0">
+              <RefreshCw className={`w-3.5 h-3.5 shrink-0 ${checkingUpdates ? 'animate-spin' : ''}`} />
+              <span className="truncate">
+                {checkingUpdates ? 'Checking updates…' : 'Check for Updates'}
+              </span>
+            </span>
+            <span className="text-[10px] font-code text-neutral-400 shrink-0">
+              v{APP_VERSION}
             </span>
           </button>
         )}

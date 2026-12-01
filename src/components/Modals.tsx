@@ -6,13 +6,16 @@ import {
   AlertTriangle,
   Check,
   CheckCircle2,
+  Download,
   FolderPlus,
   Plus,
+  RefreshCw,
   Search,
   Trash2,
   Upload,
   X,
 } from 'lucide-react';
+import { APP_VERSION, type DesktopUpdateInfo } from '../services/desktopFontActivator';
 import type {
   DuplicateGroup,
   FontFamily,
@@ -514,7 +517,24 @@ export const PreferencesModal: React.FC<{
   onSetTheme: (theme: ThemeMode) => void;
   onResetLibrary: () => void;
   onClose: () => void;
-}> = ({ theme, onSetTheme, onResetLibrary, onClose }) => (
+  isDesktop?: boolean;
+  desktopUpdate?: DesktopUpdateInfo | null;
+  checkingUpdates?: boolean;
+  updateProgress?: number | null;
+  onCheckForUpdates?: () => void;
+  onInstallDesktopUpdate?: () => void;
+}> = ({
+  theme,
+  onSetTheme,
+  onResetLibrary,
+  onClose,
+  isDesktop = false,
+  desktopUpdate = null,
+  checkingUpdates = false,
+  updateProgress = null,
+  onCheckForUpdates,
+  onInstallDesktopUpdate,
+}) => (
   <SheetBackdrop title="Fontainer Preferences" onClose={onClose} width={520}>
     <div className="space-y-5 text-[12px]">
       <section>
@@ -546,6 +566,41 @@ export const PreferencesModal: React.FC<{
           ))}
         </div>
       </section>
+
+      {isDesktop && onCheckForUpdates && (
+        <section className="pt-3 border-t border-[var(--color-border)] flex items-center justify-between gap-3">
+          <div>
+            <div className="font-medium text-[var(--color-text-primary)]">
+              Desktop Updates <span className="font-code text-neutral-500">(v{APP_VERSION})</span>
+            </div>
+            <div className="text-[11px] text-neutral-500">
+              {desktopUpdate
+                ? `Fontainer v${desktopUpdate.latestVersion} is ready to install.`
+                : 'Check GitHub Releases for the latest macOS & Windows build.'}
+            </div>
+          </div>
+          <div className="flex items-center gap-2 shrink-0">
+            {desktopUpdate && onInstallDesktopUpdate && (
+              <Button
+                variant="primary"
+                size="sm"
+                label={updateProgress !== null ? `Updating ${updateProgress}%…` : `Install v${desktopUpdate.latestVersion}`}
+                icon={<Download className="w-3.5 h-3.5" />}
+                isDisabled={updateProgress !== null}
+                onClick={onInstallDesktopUpdate}
+              />
+            )}
+            <Button
+              variant="secondary"
+              size="sm"
+              label={checkingUpdates ? 'Checking…' : 'Check for Updates'}
+              icon={<RefreshCw className={`w-3.5 h-3.5 ${checkingUpdates ? 'animate-spin' : ''}`} />}
+              isDisabled={checkingUpdates}
+              onClick={onCheckForUpdates}
+            />
+          </div>
+        </section>
+      )}
 
       <section className="pt-3 border-t border-[var(--color-border)] flex items-center justify-between gap-3">
         <div>

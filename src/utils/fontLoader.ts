@@ -126,7 +126,11 @@ export async function restoreUploadedFonts(): Promise<void> {
 }
 
 /** Dynamically inject a real Google Fonts CSS2 stylesheet for a visible family */
-export function ensureGoogleFontLoaded(familyName: string, styles?: FontStyleVariant[]): void {
+export function ensureGoogleFontLoaded(
+  familyName: string,
+  styles?: FontStyleVariant[],
+  isVariableWght = false,
+): void {
   if (typeof document === 'undefined' || !familyName) return;
   const key = familyName.trim();
   if (loadedGoogleFamilies.has(key)) return;
@@ -136,11 +140,21 @@ export function ensureGoogleFontLoaded(familyName: string, styles?: FontStyleVar
     ? Array.from(new Set(styles.map((s) => s.weight))).sort((a, b) => a - b)
     : [400, 700];
   const hasItalic = styles?.some((s) => s.italic) ?? false;
+  const minW = weights[0] ?? 400;
+  const maxW = weights[weights.length - 1] ?? minW;
 
   const encoded = encodeURIComponent(key).replace(/%20/g, '+');
-  const query = hasItalic
-    ? `family=${encoded}:ital,wght@${weights.map((w) => `0,${w}`).concat(weights.slice(0, 3).map((w) => `1,${w}`)).join(';')}`
-    : `family=${encoded}:wght@${weights.join(';')}`;
+  let query: string;
+  if (isVariableWght && minW < maxW) {
+    const range = `${minW}..${maxW}`;
+    query = hasItalic
+      ? `family=${encoded}:ital,wght@0,${range};1,${range}`
+      : `family=${encoded}:wght@${range}`;
+  } else {
+    query = hasItalic
+      ? `family=${encoded}:ital,wght@${weights.map((w) => `0,${w}`).concat(weights.slice(0, 3).map((w) => `1,${w}`)).join(';')}`
+      : `family=${encoded}:wght@${weights.join(';')}`;
+  }
 
   const link = document.createElement('link');
   link.rel = 'stylesheet';

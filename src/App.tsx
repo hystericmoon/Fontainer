@@ -23,6 +23,7 @@ import { Toolbar } from './components/Toolbar';
 import { useFontainerStore } from './hooks/useFontainerStore';
 import { useOnlineStatus, usePWAInstall } from './hooks/usePWAInstall';
 import {
+  APP_VERSION,
   cancelBatchActivationInOs,
   checkForDesktopUpdate,
   installDesktopUpdateInApp,
@@ -107,8 +108,41 @@ export default function App() {
   const [visibleLimit, setVisibleLimit] = useState(INITIAL_BATCH_SIZE);
   const [sharedStack, setSharedStack] = useState<SharedFontStackPayload | null>(null);
   const [desktopUpdate, setDesktopUpdate] = useState<DesktopUpdateInfo | null>(null);
+  const [checkingUpdates, setCheckingUpdates] = useState(false);
   const [updateProgress, setUpdateProgress] = useState<number | null>(null);
   const [activeSubfolder, setActiveSubfolder] = useState<string>('');
+
+  const handleCheckForUpdates = async () => {
+    if (!store.isDesktop || checkingUpdates) return;
+    setCheckingUpdates(true);
+    try {
+      const info = await checkForDesktopUpdate(store.osPlatform);
+      if (info) {
+        setDesktopUpdate(info);
+        store.showToast(`Fontainer v${info.latestVersion} is available!`);
+      } else {
+        setDesktopUpdate(null);
+        store.showToast(`You're on the latest version (v${APP_VERSION})`);
+      }
+    } catch {
+      store.showToast('Unable to check for updates right now');
+    } finally {
+      setCheckingUpdates(false);
+    }
+  };
+
+  const handleInstallDesktopUpdate = () => {
+    if (!desktopUpdate || updateProgress !== null) return;
+    setUpdateProgress(1);
+    store.showToast(`Downloading Fontainer v${desktopUpdate.latestVersion}…`);
+    void installDesktopUpdateInApp((pct) => setUpdateProgress(pct)).then((installed) => {
+      if (!installed) {
+        setUpdateProgress(null);
+        window.open(desktopUpdate.downloadUrl, '_blank', 'noreferrer');
+        store.showToast('Opened installer download in browser');
+      }
+    });
+  };
 
   const searchInputRef = useRef<HTMLInputElement | null>(null);
   const loadMoreRef = useRef<HTMLDivElement | null>(null);
@@ -524,19 +558,10 @@ export default function App() {
             onToggleSessionOnlyMode={() => void store.toggleSessionOnlyMode()}
             onOpenOsFontsFolder={() => void store.openOsFontsFolder()}
             desktopUpdate={desktopUpdate}
+            checkingUpdates={checkingUpdates}
             updateProgress={updateProgress}
-            onInstallDesktopUpdate={() => {
-              if (!desktopUpdate || updateProgress !== null) return;
-              setUpdateProgress(1);
-              store.showToast(`Downloading Fontainer v${desktopUpdate.latestVersion}…`);
-              void installDesktopUpdateInApp((pct) => setUpdateProgress(pct)).then((installed) => {
-                if (!installed) {
-                  setUpdateProgress(null);
-                  window.open(desktopUpdate.downloadUrl, '_blank', 'noreferrer');
-                  store.showToast('Opened installer download in browser');
-                }
-              });
-            }}
+            onCheckForUpdates={() => void handleCheckForUpdates()}
+            onInstallDesktopUpdate={handleInstallDesktopUpdate}
             user={store.user}
             cloudSynced={store.cloudSynced}
             onSignInGoogle={() => void store.signInWithGoogle(false)}
@@ -1066,6 +1091,12 @@ export default function App() {
               onSetTheme={store.setTheme}
               onResetLibrary={store.resetAllData}
               onClose={() => setActiveModal(null)}
+              isDesktop={store.isDesktop}
+              desktopUpdate={desktopUpdate}
+              checkingUpdates={checkingUpdates}
+              updateProgress={updateProgress}
+              onCheckForUpdates={() => void handleCheckForUpdates()}
+              onInstallDesktopUpdate={handleInstallDesktopUpdate}
             />
           )}
 

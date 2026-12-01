@@ -117,7 +117,11 @@ export const InspectorPanel: React.FC<InspectorPanelProps> = ({
     } else if (font.remotePreviewUrl) {
       void ensureRemoteFontLoaded(font.name, font.remotePreviewUrl);
     } else if (!font.isCustomUpload && font.libraryId === 'lib-google') {
-      ensureGoogleFontLoaded(font.name, font.styles);
+      ensureGoogleFontLoaded(
+        font.name,
+        font.styles,
+        font.isVariable && font.openTypeFeatures.includes('wght'),
+      );
     }
   }, [font]);
 
