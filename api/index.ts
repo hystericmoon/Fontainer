@@ -509,10 +509,31 @@ async function resolveGitHubFontRepo(
       if (!resp.ok) continue;
       const json = (await resp.json()) as { files?: JsDelivrNode[] };
       const allPaths = flattenJsDelivrTree(json.files ?? []);
-      const otfPaths = allPaths.filter((p) => /\.otf$/i.test(p) && !/variable/i.test(p));
-      const ttfPaths = allPaths.filter((p) => /\.ttf$/i.test(p) && !/variable/i.test(p));
-      const woff2Paths = allPaths.filter((p) => /\.woff2$/i.test(p));
-      const desktopPaths = (otfPaths.length > 0 ? otfPaths : ttfPaths).slice(0, 18);
+      const isArchivePath = (p: string) => /\/archives?\//i.test(p) || /^archives?\//i.test(p);
+      const nonArchivePaths = allPaths.filter((p) => !isArchivePath(p));
+      const sourcePaths = nonArchivePaths.length > 0 ? nonArchivePaths : allPaths;
+
+      const isVariableFont = (p: string) => {
+        const base = p.split('/').pop() ?? p;
+        return /variable|\[[^\]]+\]|vf\.(?:ttf|otf)$/i.test(base) || /\/variable\//i.test(p);
+      };
+
+      const variableTtfPaths = sourcePaths.filter((p) => /\.ttf$/i.test(p) && isVariableFont(p));
+      const staticTtfPaths = sourcePaths.filter((p) => /\.ttf$/i.test(p) && !isVariableFont(p));
+      const staticOtfPaths = sourcePaths.filter((p) => /\.otf$/i.test(p) && !isVariableFont(p));
+      const allOtfPaths = sourcePaths.filter((p) => /\.otf$/i.test(p));
+      const woff2Paths = sourcePaths.filter((p) => /\.woff2$/i.test(p));
+
+      // Global Variable-First rule: Variable .ttf -> Static .ttf -> Static .otf
+      const desktopPaths = (
+        variableTtfPaths.length > 0
+          ? variableTtfPaths
+          : staticTtfPaths.length > 0
+            ? staticTtfPaths
+            : staticOtfPaths.length > 0
+              ? staticOtfPaths
+              : allOtfPaths
+      ).slice(0, 18);
       if (desktopPaths.length === 0 && woff2Paths.length === 0) continue;
 
       const encodePath = (p: string) =>
@@ -527,11 +548,23 @@ async function resolveGitHubFontRepo(
       const regularPreviewPath =
         woff2Paths.find((p) => /regular|book|normal|400/i.test(p)) ??
         woff2Paths[0] ??
-        desktopPaths.find((p) => /regular|book|normal|400/i.test(p)) ??
+        desktopPaths.find((p) => /regular|book|normal|400|variable/i.test(p)) ??
         desktopPaths[0];
       const previewUrl = `https://cdn.jsdelivr.net/gh/${repo}@${branch}/${encodePath(regularPreviewPath)}`;
 
-      const styleSource = desktopPaths.length > 0 ? desktopPaths : woff2Paths.slice(0, 12);
+      // Keep full static style metadata even when desktopUrls uses 1-2 Variable .ttf files
+      const staticStyleCandidates =
+        staticTtfPaths.length > 0
+          ? staticTtfPaths
+          : staticOtfPaths.length > 0
+            ? staticOtfPaths
+            : woff2Paths.filter((p) => !isVariableFont(p));
+      const styleSource =
+        staticStyleCandidates.length > 0
+          ? staticStyleCandidates.slice(0, 18)
+          : desktopPaths.length > 0
+            ? desktopPaths
+            : woff2Paths.slice(0, 12);
       const seenStyles = new Set<string>();
       const styles: Array<{ label: string; weight: number; italic: boolean }> = [];
       for (const p of styleSource) {

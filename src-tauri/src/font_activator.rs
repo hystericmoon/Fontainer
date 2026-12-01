@@ -781,16 +781,65 @@ fn list_cached_font_names(cache_dir: &Path) -> Vec<String> {
     names
 }
 
-/// Extracts only desktop `.otf` (preferred) or `.ttf` font files from a Fontshare zip package,
-/// skipping `WEB/` font duplicates and avoiding decompressing `.ttf` entries when `.otf` exists.
+const FORMAT_POLICY_MARKER: &str = ".format_policy_v2";
+
+/// Returns true when a font filename or path represents a Variable Font asset.
+fn is_variable_font_path(path_or_name: &str) -> bool {
+    let lower = path_or_name.to_ascii_lowercase();
+    let file_name = lower.rsplit(['/', '\\']).next().unwrap_or(&lower);
+    file_name.contains("variable")
+        || file_name.contains('[')
+        || file_name.ends_with("vf.ttf")
+        || file_name.ends_with("-vf.ttf")
+        || file_name.ends_with("_vf.ttf")
+        || lower.contains("/variable/")
+        || lower.contains("\\variable\\")
+}
+
+/// Removes cached `.ttf`/`.otf` files from `cache_dir` before replacing them with an upgraded format.
+fn clear_cached_font_files(cache_dir: &Path) {
+    let Ok(entries) = fs::read_dir(cache_dir) else {
+        return;
+    };
+    for entry in entries.flatten() {
+        let path = entry.path();
+        if !path.is_file() {
+            continue;
+        }
+        let lower = entry.file_name().to_string_lossy().to_ascii_lowercase();
+        if lower.ends_with(".ttf") || lower.ends_with(".otf") {
+            let _ = fs::remove_file(path);
+        }
+    }
+}
+
+/// Returns true when a Fontshare cache holds legacy multi-file `.otf`s that haven't been checked
+/// against the global Variable-First rule yet.
+fn should_refresh_fontshare_cache(cache_dir: &Path, cached_names: &[String]) -> bool {
+    if cache_dir.join(FORMAT_POLICY_MARKER).exists() {
+        return false;
+    }
+    cached_names.len() > 1
+        && cached_names
+            .iter()
+            .all(|name| name.to_ascii_lowercase().ends_with(".otf"))
+}
+
+/// Extracts desktop font files from a Fontshare zip package using the global Variable-First rule:
+/// 1. Variable `.ttf` (keeps 1–2 files covering all weights),
+/// 2. Static `.ttf` (when no Variable `.ttf` exists),
+/// 3. Static `.otf` (fallback for OTF-only fonts),
+/// skipping `WEB/` duplicates and `__MACOSX` metadata.
 fn extract_fontshare_desktop_files(zip_bytes: &[u8]) -> Result<Vec<(String, Vec<u8>)>, String> {
     let mut archive = zip::ZipArchive::new(Cursor::new(zip_bytes))
         .map_err(|e| format!("Invalid Fontshare zip package: {e}"))?;
 
+    let mut var_ttf_indices: Vec<(usize, String)> = Vec::new();
+    let mut static_ttf_indices: Vec<(usize, String)> = Vec::new();
     let mut otf_indices: Vec<(usize, String)> = Vec::new();
-    let mut ttf_indices: Vec<(usize, String)> = Vec::new();
+    let mut seen_var_ttf = HashSet::new();
+    let mut seen_static_ttf = HashSet::new();
     let mut seen_otf = HashSet::new();
-    let mut seen_ttf = HashSet::new();
 
     for i in 0..archive.len() {
         let Ok(entry) = archive.by_index(i) else {
@@ -825,19 +874,26 @@ fn extract_fontshare_desktop_files(zip_bytes: &[u8]) -> Result<Vec<(String, Vec<
                 .unwrap_or("font"),
         );
         let cache_name = format!("{clean_name}.{ext}");
-        if ext == "otf" {
-            if seen_otf.insert(cache_name.to_ascii_lowercase()) {
-                otf_indices.push((i, cache_name));
+        let key = cache_name.to_ascii_lowercase();
+        if ext == "ttf" {
+            if is_variable_font_path(&raw_name) {
+                if seen_var_ttf.insert(key) {
+                    var_ttf_indices.push((i, cache_name));
+                }
+            } else if seen_static_ttf.insert(key) {
+                static_ttf_indices.push((i, cache_name));
             }
-        } else if seen_ttf.insert(cache_name.to_ascii_lowercase()) {
-            ttf_indices.push((i, cache_name));
+        } else if seen_otf.insert(key) {
+            otf_indices.push((i, cache_name));
         }
     }
 
-    let chosen = if !otf_indices.is_empty() {
-        otf_indices
+    let chosen = if !var_ttf_indices.is_empty() {
+        var_ttf_indices
+    } else if !static_ttf_indices.is_empty() {
+        static_ttf_indices
     } else {
-        ttf_indices
+        otf_indices
     };
 
     let mut out = Vec::with_capacity(chosen.len());
@@ -2224,6 +2280,65 @@ pub fn detect_local_google_drive_folders() -> Vec<DetectedLocalDriveFolder> {
     found
 }
 
+/// Deduplicates local folder font files per family using the global Variable-First rule
+/// (Variable `.ttf` -> Static `.ttf` -> `.otf`) and skips `WEB/` or `__MACOSX` duplicates.
+fn filter_folder_fonts_variable_first(paths: Vec<PathBuf>) -> Vec<PathBuf> {
+    let mut by_family: HashMap<String, (Vec<PathBuf>, Vec<PathBuf>, Vec<PathBuf>)> = HashMap::new();
+    for path in paths {
+        let full_lower = path.to_string_lossy().to_ascii_lowercase();
+        if full_lower.contains("__macosx")
+            || full_lower.contains("/web/")
+            || full_lower.contains("\\web\\")
+        {
+            continue;
+        }
+        let ext = path
+            .extension()
+            .and_then(|e| e.to_str())
+            .unwrap_or("")
+            .to_ascii_lowercase();
+        if ext != "ttf" && ext != "otf" {
+            continue;
+        }
+        let Some(stem) = path.file_stem().and_then(|s| s.to_str()) else {
+            continue;
+        };
+        let normalized_stem = stem
+            .split('[')
+            .next()
+            .unwrap_or(stem)
+            .trim_end_matches("VF")
+            .trim_end_matches("vf")
+            .trim_end_matches(['-', '_', ' ']);
+        let (family, _, _, _) = parse_filename_family_and_style(normalized_stem);
+        let entry = by_family
+            .entry(family.to_ascii_lowercase())
+            .or_insert_with(|| (Vec::new(), Vec::new(), Vec::new()));
+        if ext == "ttf" {
+            if is_variable_font_path(&full_lower) {
+                entry.0.push(path);
+            } else {
+                entry.1.push(path);
+            }
+        } else {
+            entry.2.push(path);
+        }
+    }
+
+    let mut out = Vec::new();
+    for (_, (var_ttf, static_ttf, otf)) in by_family {
+        if !var_ttf.is_empty() {
+            out.extend(var_ttf);
+        } else if !static_ttf.is_empty() {
+            out.extend(static_ttf);
+        } else {
+            out.extend(otf);
+        }
+    }
+    out.sort();
+    out
+}
+
 /// Instant Zero-Copy Activation: scans a local synced Google Drive (or any local folder)
 /// and registers every .ttf/.otf file IN-PLACE with macOS CoreText / Windows GDI without copying files.
 fn run_activate_local_drive_folder_zero_copy(
@@ -2236,8 +2351,9 @@ fn run_activate_local_drive_folder_zero_copy(
         return Err(format!("Folder does not exist: {folder_path}"));
     }
 
-    let mut font_files = Vec::new();
-    walk_font_dir(&root, 0, &mut font_files);
+    let mut raw_font_files = Vec::new();
+    walk_font_dir(&root, 0, &mut raw_font_files);
+    let font_files = filter_folder_fonts_variable_first(raw_font_files);
 
     let manifest_path = resolve_manifest_path(app)?;
     let mut grouped: HashMap<String, ScannedSystemFont> = HashMap::new();
@@ -2375,6 +2491,14 @@ async fn download_and_cache_fontshare_zip(
         .await
         .map_err(|e| format!("Zip extraction task failed for \"{family_name}\": {e}"))??;
 
+    if extracted.is_empty() {
+        return Err(format!(
+            "No .otf or .ttf desktop files found inside Fontshare package for \"{family_name}\"."
+        ));
+    }
+
+    clear_cached_font_files(cache_dir);
+
     let mut cached_names = Vec::with_capacity(extracted.len());
     for (name, bytes) in extracted {
         fs::write(cache_dir.join(&name), &bytes)
@@ -2382,11 +2506,7 @@ async fn download_and_cache_fontshare_zip(
         cached_names.push(name);
     }
 
-    if cached_names.is_empty() {
-        return Err(format!(
-            "No .otf or .ttf desktop files found inside Fontshare package for \"{family_name}\"."
-        ));
-    }
+    let _ = fs::write(cache_dir.join(FORMAT_POLICY_MARKER), b"v2");
     Ok(cached_names)
 }
 
@@ -2439,14 +2559,18 @@ pub async fn activate_fontshare_font(
     }
 
     let mut cached_names = list_cached_font_names(&cache_dir);
-    if cached_names.is_empty() {
+    let needs_refresh = cached_names.is_empty() || should_refresh_fontshare_cache(&cache_dir, &cached_names);
+    if needs_refresh {
         let client = reqwest::Client::builder()
             .user_agent("Fontainer/1.0")
             .timeout(std::time::Duration::from_secs(30))
             .build()
             .map_err(|e| format!("Failed to initialize HTTP client: {e}"))?;
-        cached_names =
-            download_and_cache_fontshare_zip(&client, &clean_slug, &family_name, &cache_dir).await?;
+        match download_and_cache_fontshare_zip(&client, &clean_slug, &family_name, &cache_dir).await {
+            Ok(fresh_names) => cached_names = fresh_names,
+            Err(err) if cached_names.is_empty() => return Err(err),
+            Err(_) => {}
+        }
     }
 
     let _guard = state.lock.lock().map_err(|_| "Activator lock poisoned".to_string())?;
@@ -2572,15 +2696,19 @@ pub async fn batch_activate_fontshare_fonts(
             let cache_dir = resolve_font_cache_dir(&app_clone, &safe_id).ok()?;
 
             let mut cached_names = list_cached_font_names(&cache_dir);
-            if cached_names.is_empty() {
-                cached_names = download_and_cache_fontshare_zip(
+            if cached_names.is_empty() || should_refresh_fontshare_cache(&cache_dir, &cached_names) {
+                if let Ok(fresh_names) = download_and_cache_fontshare_zip(
                     &client,
                     &clean_slug,
                     &item.family_name,
                     &cache_dir,
                 )
                 .await
-                .ok()?;
+                {
+                    cached_names = fresh_names;
+                } else if cached_names.is_empty() {
+                    return None;
+                }
             }
 
             let installed = register_cached_paths_in_os(
@@ -2688,20 +2816,54 @@ pub async fn activate_url_font(
         }
     }
 
+    let raw_valid_urls: Vec<String> = asset_urls
+        .into_iter()
+        .filter(|u| {
+            let lower = u.to_ascii_lowercase();
+            (lower.starts_with("https://cdn.jsdelivr.net/gh/")
+                || lower.starts_with("https://raw.githubusercontent.com/"))
+                && (lower.ends_with(".otf") || lower.ends_with(".ttf"))
+        })
+        .collect();
+
+    // Global Variable-First rule: Variable .ttf -> Static .ttf -> .otf
+    let var_ttf_urls: Vec<String> = raw_valid_urls
+        .iter()
+        .filter(|u| u.to_ascii_lowercase().ends_with(".ttf") && is_variable_font_path(u))
+        .cloned()
+        .collect();
+    let static_ttf_urls: Vec<String> = raw_valid_urls
+        .iter()
+        .filter(|u| u.to_ascii_lowercase().ends_with(".ttf") && !is_variable_font_path(u))
+        .cloned()
+        .collect();
+    let otf_urls: Vec<String> = raw_valid_urls
+        .iter()
+        .filter(|u| u.to_ascii_lowercase().ends_with(".otf"))
+        .cloned()
+        .collect();
+    let valid_urls: Vec<String> = if !var_ttf_urls.is_empty() {
+        var_ttf_urls
+    } else if !static_ttf_urls.is_empty() {
+        static_ttf_urls
+    } else {
+        otf_urls
+    }
+    .into_iter()
+    .take(18)
+    .collect();
+
     let mut cached_names = list_cached_font_names(&cache_dir);
+    let cache_is_legacy_otf = !cached_names.is_empty()
+        && cached_names
+            .iter()
+            .all(|name| name.to_ascii_lowercase().ends_with(".otf"));
+    let incoming_prefers_ttf = valid_urls
+        .iter()
+        .any(|u| u.to_ascii_lowercase().ends_with(".ttf"));
+    let should_upgrade_cache = cache_is_legacy_otf && incoming_prefers_ttf;
 
-    if cached_names.is_empty() {
-        let valid_urls: Vec<String> = asset_urls
-            .into_iter()
-            .filter(|u| {
-                let lower = u.to_ascii_lowercase();
-                (lower.starts_with("https://cdn.jsdelivr.net/gh/")
-                    || lower.starts_with("https://raw.githubusercontent.com/"))
-                    && (lower.ends_with(".otf") || lower.ends_with(".ttf"))
-            })
-            .take(18)
-            .collect();
-
+    if cached_names.is_empty() || should_upgrade_cache {
         if valid_urls.is_empty() {
             return Err(format!(
                 "No downloadable .otf or .ttf desktop files available for \"{family_name}\"."
@@ -2714,6 +2876,7 @@ pub async fn activate_url_font(
             .build()
             .map_err(|e| format!("Failed to initialize HTTP client: {e}"))?;
 
+        let mut downloaded: Vec<(String, Vec<u8>)> = Vec::new();
         for (idx, url) in valid_urls.iter().enumerate() {
             let Ok(resp) = client.get(url).send().await else {
                 continue;
@@ -2733,14 +2896,21 @@ pub async fn activate_url_font(
             } else {
                 "ttf"
             };
-            let cache_name = format!("style_{idx}.{ext}");
-            fs::write(cache_dir.join(&cache_name), &vec)
-                .map_err(|e| format!("Failed caching font file {cache_name}: {e}"))?;
-            cached_names.push(cache_name);
+            downloaded.push((format!("style_{idx}.{ext}"), vec));
         }
 
-        if cached_names.is_empty() {
-            return Err(format!("Failed to download font files for \"{family_name}\"."));
+        if downloaded.is_empty() {
+            if cached_names.is_empty() {
+                return Err(format!("Failed to download font files for \"{family_name}\"."));
+            }
+        } else {
+            clear_cached_font_files(&cache_dir);
+            cached_names.clear();
+            for (cache_name, vec) in downloaded {
+                fs::write(cache_dir.join(&cache_name), &vec)
+                    .map_err(|e| format!("Failed caching font file {cache_name}: {e}"))?;
+                cached_names.push(cache_name);
+            }
         }
     }
 
@@ -2981,7 +3151,7 @@ mod tests {
     }
 
     #[test]
-    fn extracts_fontshare_desktop_otf_and_skips_web_duplicates() {
+    fn extracts_fontshare_desktop_variable_ttf_first_and_skips_web_duplicates() {
         use std::io::Write;
         let mut buf = Vec::new();
         {
@@ -2989,6 +3159,8 @@ mod tests {
             let opts = zip::write::SimpleFileOptions::default();
             let payload = vec![0x42u8; 300];
             writer.start_file("Satoshi/Fonts/OTF/Satoshi-Regular.otf", opts).unwrap();
+            writer.write_all(&payload).unwrap();
+            writer.start_file("Satoshi/Fonts/OTF/Satoshi-Bold.otf", opts).unwrap();
             writer.write_all(&payload).unwrap();
             writer.start_file("Satoshi/Fonts/TTF/Satoshi-Variable.ttf", opts).unwrap();
             writer.write_all(&payload).unwrap();
@@ -3000,7 +3172,45 @@ mod tests {
         }
         let extracted = extract_fontshare_desktop_files(&buf).unwrap();
         assert_eq!(extracted.len(), 1);
-        assert_eq!(extracted[0].0, "Satoshi-Regular.otf");
+        assert_eq!(extracted[0].0, "Satoshi-Variable.ttf");
+    }
+
+    #[test]
+    fn extracts_fontshare_falls_back_to_otf_when_no_ttf_exists() {
+        use std::io::Write;
+        let mut buf = Vec::new();
+        {
+            let mut writer = zip::ZipWriter::new(Cursor::new(&mut buf));
+            let opts = zip::write::SimpleFileOptions::default();
+            let payload = vec![0x42u8; 300];
+            writer.start_file("Aktura/Fonts/OTF/Aktura-Regular.otf", opts).unwrap();
+            writer.write_all(&payload).unwrap();
+            writer.start_file("Aktura/Fonts/WEB/fonts/Aktura-Regular.ttf", opts).unwrap();
+            writer.write_all(&payload).unwrap();
+            writer.finish().unwrap();
+        }
+        let extracted = extract_fontshare_desktop_files(&buf).unwrap();
+        assert_eq!(extracted.len(), 1);
+        assert_eq!(extracted[0].0, "Aktura-Regular.otf");
+    }
+
+    #[test]
+    fn dedupes_local_folder_fonts_with_variable_first_rule() {
+        let input = vec![
+            PathBuf::from("/fonts/Satoshi/OTF/Satoshi-Regular.otf"),
+            PathBuf::from("/fonts/Satoshi/OTF/Satoshi-Bold.otf"),
+            PathBuf::from("/fonts/Satoshi/TTF/Satoshi-Variable.ttf"),
+            PathBuf::from("/fonts/Satoshi/WEB/Satoshi-Regular.ttf"),
+            PathBuf::from("/fonts/Aktura/Aktura-Regular.otf"),
+        ];
+        let deduped = filter_folder_fonts_variable_first(input);
+        assert_eq!(
+            deduped,
+            vec![
+                PathBuf::from("/fonts/Aktura/Aktura-Regular.otf"),
+                PathBuf::from("/fonts/Satoshi/TTF/Satoshi-Variable.ttf"),
+            ]
+        );
     }
 
     #[test]
