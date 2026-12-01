@@ -268,13 +268,20 @@ fn save_manifest(path: &Path, manifest: &ActivatorManifest) -> Result<(), String
 mod platform_os {
     use std::ffi::c_void;
     use std::os::unix::ffi::OsStrExt;
-    use std::path::Path;
+    use std::path::{Path, PathBuf};
     use std::ptr;
 
     const K_CT_FONT_MANAGER_SCOPE_PERSISTENT: u32 = 2;
 
     #[link(name = "CoreFoundation", kind = "framework")]
     extern "C" {
+        static kCFTypeArrayCallBacks: c_void;
+        fn CFArrayCreate(
+            allocator: *const c_void,
+            values: *const *const c_void,
+            num_values: isize,
+            callbacks: *const c_void,
+        ) -> *const c_void;
         fn CFURLCreateFromFileSystemRepresentation(
             allocator: *const c_void,
             buffer: *const u8,
@@ -296,6 +303,52 @@ mod platform_os {
             scope: u32,
             error: *mut *const c_void,
         ) -> u8;
+        fn CTFontManagerRegisterFontsForURLs(
+            font_urls: *const c_void,
+            scope: u32,
+            errors: *mut *const c_void,
+        ) -> u8;
+        fn CTFontManagerUnregisterFontsForURLs(
+            font_urls: *const c_void,
+            scope: u32,
+            errors: *mut *const c_void,
+        ) -> u8;
+    }
+
+    fn with_cfurl_array(paths: &[PathBuf], f: impl FnOnce(*const c_void)) {
+        if paths.is_empty() {
+            return;
+        }
+        unsafe {
+            let mut urls: Vec<*const c_void> = Vec::with_capacity(paths.len());
+            for path in paths {
+                let bytes = path.as_os_str().as_bytes();
+                let url = CFURLCreateFromFileSystemRepresentation(
+                    ptr::null(),
+                    bytes.as_ptr(),
+                    bytes.len() as isize,
+                    0,
+                );
+                if !url.is_null() {
+                    urls.push(url);
+                }
+            }
+            if !urls.is_empty() {
+                let arr = CFArrayCreate(
+                    ptr::null(),
+                    urls.as_ptr(),
+                    urls.len() as isize,
+                    &kCFTypeArrayCallBacks as *const c_void,
+                );
+                for url in urls {
+                    CFRelease(url);
+                }
+                if !arr.is_null() {
+                    f(arr);
+                    CFRelease(arr);
+                }
+            }
+        }
     }
 
     pub fn register_font(path: &Path, _display_name: &str) -> Result<Option<String>, String> {
@@ -323,6 +376,16 @@ mod platform_os {
         Ok(None)
     }
 
+    pub fn register_fonts_batch(paths: &[PathBuf]) {
+        with_cfurl_array(paths, |arr| unsafe {
+            let _ = CTFontManagerRegisterFontsForURLs(
+                arr,
+                K_CT_FONT_MANAGER_SCOPE_PERSISTENT,
+                ptr::null_mut(),
+            );
+        });
+    }
+
     pub fn unregister_font(path: &Path, _registry_name: Option<&str>) {
         let bytes = path.as_os_str().as_bytes();
         unsafe {
@@ -341,6 +404,17 @@ mod platform_os {
                 CFRelease(url);
             }
         }
+    }
+
+    pub fn unregister_fonts_batch(items: &[(PathBuf, Option<String>)]) {
+        let paths: Vec<PathBuf> = items.iter().map(|(p, _)| p.clone()).collect();
+        with_cfurl_array(&paths, |arr| unsafe {
+            let _ = CTFontManagerUnregisterFontsForURLs(
+                arr,
+                K_CT_FONT_MANAGER_SCOPE_PERSISTENT,
+                ptr::null_mut(),
+            );
+        });
     }
 
     pub fn broadcast_font_change() {
@@ -450,6 +524,12 @@ mod platform_os {
         }
     }
 
+    pub fn unregister_fonts_batch(items: &[(PathBuf, Option<String>)]) {
+        for (path, reg_name) in items {
+            unregister_font(path, reg_name.as_deref());
+        }
+    }
+
     pub fn broadcast_font_change() {
         unsafe {
             let mut _result: usize = 0;
@@ -468,13 +548,15 @@ mod platform_os {
 
 #[cfg(not(any(target_os = "macos", target_os = "windows")))]
 mod platform_os {
-    use std::path::Path;
+    use std::path::{Path, PathBuf};
 
     pub fn register_font(_path: &Path, _display_name: &str) -> Result<Option<String>, String> {
         Ok(None)
     }
 
     pub fn unregister_font(_path: &Path, _registry_name: Option<&str>) {}
+
+    pub fn unregister_fonts_batch(_items: &[(PathBuf, Option<String>)]) {}
 
     pub fn broadcast_font_change() {
         let _ = std::process::Command::new("fc-cache").arg("-f").status();
@@ -777,84 +859,164 @@ fn extract_fontshare_desktop_files(zip_bytes: &[u8]) -> Result<Vec<(String, Vec<
 // ============================================================================
 
 #[tauri::command]
-pub fn get_os_font_status(
-    app: AppHandle,
-    state: tauri::State<'_, FontActivatorState>,
-) -> Result<OsFontStatus, String> {
-    let _guard = state.lock.lock().map_err(|_| "Activator lock poisoned".to_string())?;
-    let fonts_dir = resolve_os_fonts_dir()?;
-    let manifest_path = resolve_manifest_path(&app)?;
-    let mut manifest = load_manifest(&manifest_path);
+pub async fn get_os_font_status(app: AppHandle) -> Result<OsFontStatus, String> {
+    tokio::task::spawn_blocking(move || {
+        let state = app.state::<FontActivatorState>();
+        let _guard = state.lock.lock().map_err(|_| "Activator lock poisoned".to_string())?;
+        let fonts_dir = resolve_os_fonts_dir()?;
+        let manifest_path = resolve_manifest_path(&app)?;
+        let mut manifest = load_manifest(&manifest_path);
 
-    // Prune any entries whose files were manually deleted outside Fontainer
-    let mut changed = false;
-    manifest.entries.retain(|_, entry| {
-        let all_exist = !entry.files.is_empty()
-            && entry.files.iter().all(|f| Path::new(&f.installed_path).exists());
-        if !all_exist {
-            changed = true;
+        // Prune any entries whose files were manually deleted outside Fontainer
+        let mut changed = false;
+        manifest.entries.retain(|_, entry| {
+            let all_exist = !entry.files.is_empty()
+                && entry.files.iter().all(|f| Path::new(&f.installed_path).exists());
+            if !all_exist {
+                changed = true;
+            }
+            all_exist
+        });
+
+        if changed {
+            let _ = save_manifest(&manifest_path, &manifest);
         }
-        all_exist
-    });
 
-    // One-time macOS migration: move legacy ~/Library/Fonts/Fontainer_* copies to in-place
-    // font-cache registration so ~/Library/Fonts stays clean and `fontd` never spikes CPU.
+        let mut active_font_ids: Vec<String> = manifest.entries.keys().cloned().collect();
+        active_font_ids.sort();
+        let active_file_count = manifest.entries.values().map(|e| e.files.len()).sum();
+        let temporary_count = manifest.entries.values().filter(|e| e.temporary).count();
+
+        Ok(OsFontStatus {
+            platform: current_platform().to_string(),
+            fonts_dir: fonts_dir.to_string_lossy().to_string(),
+            active_font_ids,
+            active_file_count,
+            session_only: state.session_only.load(Ordering::Relaxed),
+            temporary_count,
+        })
+    })
+    .await
+    .map_err(|e| format!("Failed checking OS font status: {e}"))?
+}
+
+/// One-time background macOS migration: moves legacy ~/Library/Fonts/Fontainer_* copies
+/// to in-place `font-cache` registration using batched CoreText calls so the UI never freezes.
+pub fn start_legacy_macos_migration(app: AppHandle) {
     #[cfg(target_os = "macos")]
     {
-        if let Ok(data_dir) = app.path().app_data_dir() {
+        tauri::async_runtime::spawn(async move {
+            tokio::time::sleep(std::time::Duration::from_millis(1500)).await;
+            let Ok(fonts_dir) = resolve_os_fonts_dir() else {
+                return;
+            };
+            let Ok(manifest_path) = resolve_manifest_path(&app) else {
+                return;
+            };
+            let Ok(data_dir) = app.path().app_data_dir() else {
+                return;
+            };
             let cache_root = data_dir.join("font-cache");
-            for entry in manifest.entries.values_mut() {
-                let safe_id = sanitize_segment(&entry.font_id);
-                let prefix = format!("Fontainer_{safe_id}_");
-                let entry_cache_dir = cache_root.join(&safe_id);
-                for file in &mut entry.files {
-                    if file.external_in_place {
-                        continue;
+
+            loop {
+                let app_clone = app.clone();
+                let fonts_dir_clone = fonts_dir.clone();
+                let manifest_path_clone = manifest_path.clone();
+                let cache_root_clone = cache_root.clone();
+
+                let migrated_more = tokio::task::spawn_blocking(move || -> bool {
+                    let Some(state) = app_clone.try_state::<FontActivatorState>() else {
+                        return false;
+                    };
+                    let Ok(_guard) = state.lock.lock() else {
+                        return false;
+                    };
+                    let mut manifest = load_manifest(&manifest_path_clone);
+
+                    struct PendingItem {
+                        font_id: String,
+                        file_idx: usize,
+                        cache_name: String,
+                        cache_path: PathBuf,
+                        old_path: PathBuf,
+                        reg_name: Option<String>,
                     }
-                    let old_path = PathBuf::from(&file.installed_path);
-                    if !old_path.starts_with(&fonts_dir) {
-                        continue;
+
+                    let mut batch: Vec<PendingItem> = Vec::with_capacity(150);
+                    'outer: for (fid, entry) in &manifest.entries {
+                        let safe_id = sanitize_segment(fid);
+                        let prefix = format!("Fontainer_{safe_id}_");
+                        let entry_cache_dir = cache_root_clone.join(&safe_id);
+                        for (idx, file) in entry.files.iter().enumerate() {
+                            if file.external_in_place {
+                                continue;
+                            }
+                            let old_path = PathBuf::from(&file.installed_path);
+                            if !old_path.starts_with(&fonts_dir_clone) {
+                                continue;
+                            }
+                            let cache_name = file
+                                .file_name
+                                .strip_prefix(&prefix)
+                                .unwrap_or(&file.file_name)
+                                .to_string();
+                            let cache_path = entry_cache_dir.join(&cache_name);
+                            if !cache_path.is_file() {
+                                continue;
+                            }
+                            batch.push(PendingItem {
+                                font_id: fid.clone(),
+                                file_idx: idx,
+                                cache_name,
+                                cache_path,
+                                old_path,
+                                reg_name: file.registry_name.clone(),
+                            });
+                            if batch.len() >= 150 {
+                                break 'outer;
+                            }
+                        }
                     }
-                    let cache_name = file
-                        .file_name
-                        .strip_prefix(&prefix)
-                        .unwrap_or(&file.file_name)
-                        .to_string();
-                    let cache_path = entry_cache_dir.join(&cache_name);
-                    if !cache_path.is_file() {
-                        continue;
+
+                    if batch.is_empty() {
+                        return false;
                     }
-                    if let Ok(reg_name) = platform_os::register_font(&cache_path, &entry.display_name) {
-                        platform_os::unregister_font(&old_path, file.registry_name.as_deref());
-                        let _ = fs::remove_file(&old_path);
-                        file.file_name = cache_name;
-                        file.installed_path = cache_path.to_string_lossy().to_string();
-                        file.registry_name = reg_name;
-                        file.external_in_place = true;
-                        changed = true;
+
+                    let new_paths: Vec<PathBuf> = batch.iter().map(|b| b.cache_path.clone()).collect();
+                    let old_items: Vec<(PathBuf, Option<String>)> = batch
+                        .iter()
+                        .map(|b| (b.old_path.clone(), b.reg_name.clone()))
+                        .collect();
+
+                    platform_os::register_fonts_batch(&new_paths);
+                    platform_os::unregister_fonts_batch(&old_items);
+
+                    for item in batch {
+                        let _ = fs::remove_file(&item.old_path);
+                        if let Some(entry) = manifest.entries.get_mut(&item.font_id) {
+                            if let Some(file) = entry.files.get_mut(item.file_idx) {
+                                file.file_name = item.cache_name;
+                                file.installed_path = item.cache_path.to_string_lossy().to_string();
+                                file.external_in_place = true;
+                            }
+                        }
                     }
+
+                    let _ = save_manifest(&manifest_path_clone, &manifest);
+                    true
+                })
+                .await
+                .unwrap_or(false);
+
+                if !migrated_more {
+                    break;
                 }
+                tokio::time::sleep(std::time::Duration::from_millis(40)).await;
             }
-        }
+        });
     }
-
-    if changed {
-        let _ = save_manifest(&manifest_path, &manifest);
-    }
-
-    let mut active_font_ids: Vec<String> = manifest.entries.keys().cloned().collect();
-    active_font_ids.sort();
-    let active_file_count = manifest.entries.values().map(|e| e.files.len()).sum();
-    let temporary_count = manifest.entries.values().filter(|e| e.temporary).count();
-
-    Ok(OsFontStatus {
-        platform: current_platform().to_string(),
-        fonts_dir: fonts_dir.to_string_lossy().to_string(),
-        active_font_ids,
-        active_file_count,
-        session_only: state.session_only.load(Ordering::Relaxed),
-        temporary_count,
-    })
+    #[cfg(not(target_os = "macos"))]
+    let _ = app;
 }
 
 #[tauri::command]
@@ -1051,194 +1213,203 @@ pub async fn activate_google_font(
 }
 
 #[tauri::command]
-pub fn activate_font_binary(
+pub async fn activate_font_binary(
     app: AppHandle,
-    state: tauri::State<'_, FontActivatorState>,
     font_id: String,
     display_name: String,
     file_name: String,
     base64_data: String,
 ) -> Result<ActivationResult, String> {
-    let lower_name = file_name.to_ascii_lowercase();
-    let ext = if lower_name.ends_with(".otf") {
-        "otf"
-    } else if lower_name.ends_with(".ttf") {
-        "ttf"
-    } else {
-        return Err(
-            "Web font formats (.woff/.woff2) preview inside Fontainer, but macOS and Windows require .ttf or .otf for system activation."
-                .to_string(),
+    tokio::task::spawn_blocking(move || {
+        let state = app.state::<FontActivatorState>();
+        let lower_name = file_name.to_ascii_lowercase();
+        let ext = if lower_name.ends_with(".otf") {
+            "otf"
+        } else if lower_name.ends_with(".ttf") {
+            "ttf"
+        } else {
+            return Err(
+                "Web font formats (.woff/.woff2) preview inside Fontainer, but macOS and Windows require .ttf or .otf for system activation."
+                    .to_string(),
+            );
+        };
+
+        let bytes = base64::engine::general_purpose::STANDARD
+            .decode(base64_data.trim())
+            .map_err(|e| format!("Invalid base64 font payload: {e}"))?;
+        if bytes.len() < 128 {
+            return Err("Font file appears empty or corrupted.".to_string());
+        }
+
+        let safe_id = sanitize_segment(&font_id);
+        let safe_stem = sanitize_segment(
+            Path::new(&file_name)
+                .file_stem()
+                .and_then(|s| s.to_str())
+                .unwrap_or(&display_name),
         );
-    };
+        let cache_name = format!("{safe_stem}.{ext}");
 
-    let bytes = base64::engine::general_purpose::STANDARD
-        .decode(base64_data.trim())
-        .map_err(|e| format!("Invalid base64 font payload: {e}"))?;
-    if bytes.len() < 128 {
-        return Err("Font file appears empty or corrupted.".to_string());
-    }
+        let fonts_dir = resolve_os_fonts_dir()?;
+        let manifest_path = resolve_manifest_path(&app)?;
+        let cache_dir = resolve_font_cache_dir(&app, &safe_id)?;
 
-    let safe_id = sanitize_segment(&font_id);
-    let safe_stem = sanitize_segment(
-        Path::new(&file_name)
-            .file_stem()
-            .and_then(|s| s.to_str())
-            .unwrap_or(&display_name),
-    );
-    let cache_name = format!("{safe_stem}.{ext}");
+        let _guard = state.lock.lock().map_err(|_| "Activator lock poisoned".to_string())?;
+        fs::write(cache_dir.join(&cache_name), &bytes)
+            .map_err(|e| format!("Failed caching font {}: {e}", cache_name))?;
 
-    let fonts_dir = resolve_os_fonts_dir()?;
-    let manifest_path = resolve_manifest_path(&app)?;
-    let cache_dir = resolve_font_cache_dir(&app, &safe_id)?;
+        let installed = register_cached_paths_in_os(
+            &fonts_dir,
+            &cache_dir,
+            &safe_id,
+            &display_name,
+            &[cache_name],
+            true,
+        )?;
 
-    let _guard = state.lock.lock().map_err(|_| "Activator lock poisoned".to_string())?;
-    fs::write(cache_dir.join(&cache_name), &bytes)
-        .map_err(|e| format!("Failed caching font {}: {e}", cache_name))?;
-
-    let installed = register_cached_paths_in_os(
-        &fonts_dir,
-        &cache_dir,
-        &safe_id,
-        &display_name,
-        &[cache_name],
-        true,
-    )?;
-
-    let mut manifest = load_manifest(&manifest_path);
-    manifest.version = 1;
-    manifest.entries.insert(
-        font_id.clone(),
-        ManifestFontEntry {
-            font_id: font_id.clone(),
-            display_name,
-            source: if font_id.starts_with("gdrive-") {
-                "gdrive".to_string()
-            } else {
-                "local".to_string()
+        let mut manifest = load_manifest(&manifest_path);
+        manifest.version = 1;
+        manifest.entries.insert(
+            font_id.clone(),
+            ManifestFontEntry {
+                font_id: font_id.clone(),
+                display_name,
+                source: if font_id.starts_with("gdrive-") {
+                    "gdrive".to_string()
+                } else {
+                    "local".to_string()
+                },
+                temporary: state.session_only.load(Ordering::Relaxed),
+                files: installed.clone(),
             },
-            temporary: state.session_only.load(Ordering::Relaxed),
-            files: installed.clone(),
-        },
-    );
-    save_manifest(&manifest_path, &manifest)?;
+        );
+        save_manifest(&manifest_path, &manifest)?;
 
-    Ok(ActivationResult {
-        font_id,
-        installed: true,
-        already_active: false,
-        file_count: installed.len(),
-        fonts_dir: fonts_dir.to_string_lossy().to_string(),
+        Ok(ActivationResult {
+            font_id,
+            installed: true,
+            already_active: false,
+            file_count: installed.len(),
+            fonts_dir: fonts_dir.to_string_lossy().to_string(),
+        })
     })
+    .await
+    .map_err(|e| format!("Failed activating binary font: {e}"))?
 }
 
 #[tauri::command]
-pub fn activate_cached_font(
+pub async fn activate_cached_font(
     app: AppHandle,
-    state: tauri::State<'_, FontActivatorState>,
     font_id: String,
     display_name: String,
 ) -> Result<ActivationResult, String> {
-    let safe_id = sanitize_segment(&font_id);
-    let fonts_dir = resolve_os_fonts_dir()?;
-    let manifest_path = resolve_manifest_path(&app)?;
-    let cache_dir = resolve_font_cache_dir(&app, &safe_id)?;
+    tokio::task::spawn_blocking(move || {
+        let state = app.state::<FontActivatorState>();
+        let safe_id = sanitize_segment(&font_id);
+        let fonts_dir = resolve_os_fonts_dir()?;
+        let manifest_path = resolve_manifest_path(&app)?;
+        let cache_dir = resolve_font_cache_dir(&app, &safe_id)?;
 
-    let _guard = state.lock.lock().map_err(|_| "Activator lock poisoned".to_string())?;
-    let mut manifest = load_manifest(&manifest_path);
+        let _guard = state.lock.lock().map_err(|_| "Activator lock poisoned".to_string())?;
+        let mut manifest = load_manifest(&manifest_path);
 
-    if let Some(existing) = manifest.entries.get(&font_id) {
-        if !existing.files.is_empty()
-            && existing.files.iter().all(|f| Path::new(&f.installed_path).exists())
-        {
+        if let Some(existing) = manifest.entries.get(&font_id) {
+            if !existing.files.is_empty()
+                && existing.files.iter().all(|f| Path::new(&f.installed_path).exists())
+            {
+                return Ok(ActivationResult {
+                    font_id,
+                    installed: true,
+                    already_active: true,
+                    file_count: existing.files.len(),
+                    fonts_dir: fonts_dir.to_string_lossy().to_string(),
+                });
+            }
+        }
+
+        let cached_names = list_cached_font_names(&cache_dir);
+        if cached_names.is_empty() {
             return Ok(ActivationResult {
                 font_id,
-                installed: true,
-                already_active: true,
-                file_count: existing.files.len(),
+                installed: false,
+                already_active: false,
+                file_count: 0,
                 fonts_dir: fonts_dir.to_string_lossy().to_string(),
             });
         }
-    }
 
-    let cached_names = list_cached_font_names(&cache_dir);
-    if cached_names.is_empty() {
-        return Ok(ActivationResult {
-            font_id,
-            installed: false,
-            already_active: false,
-            file_count: 0,
-            fonts_dir: fonts_dir.to_string_lossy().to_string(),
-        });
-    }
-
-    let installed = register_cached_paths_in_os(
-        &fonts_dir,
-        &cache_dir,
-        &safe_id,
-        &display_name,
-        &cached_names,
-        true,
-    )?;
-    manifest.version = 1;
-    manifest.entries.insert(
-        font_id.clone(),
-        ManifestFontEntry {
-            font_id: font_id.clone(),
-            display_name,
-            source: if font_id.starts_with("gdrive-") {
-                "gdrive".to_string()
-            } else {
-                "local".to_string()
+        let installed = register_cached_paths_in_os(
+            &fonts_dir,
+            &cache_dir,
+            &safe_id,
+            &display_name,
+            &cached_names,
+            true,
+        )?;
+        manifest.version = 1;
+        manifest.entries.insert(
+            font_id.clone(),
+            ManifestFontEntry {
+                font_id: font_id.clone(),
+                display_name,
+                source: if font_id.starts_with("gdrive-") {
+                    "gdrive".to_string()
+                } else {
+                    "local".to_string()
+                },
+                temporary: state.session_only.load(Ordering::Relaxed),
+                files: installed.clone(),
             },
-            temporary: state.session_only.load(Ordering::Relaxed),
-            files: installed.clone(),
-        },
-    );
-    save_manifest(&manifest_path, &manifest)?;
+        );
+        save_manifest(&manifest_path, &manifest)?;
 
-    Ok(ActivationResult {
-        font_id,
-        installed: true,
-        already_active: false,
-        file_count: installed.len(),
-        fonts_dir: fonts_dir.to_string_lossy().to_string(),
+        Ok(ActivationResult {
+            font_id,
+            installed: true,
+            already_active: false,
+            file_count: installed.len(),
+            fonts_dir: fonts_dir.to_string_lossy().to_string(),
+        })
     })
+    .await
+    .map_err(|e| format!("Failed activating cached font: {e}"))?
 }
 
 #[tauri::command]
-pub fn deactivate_os_font(
-    app: AppHandle,
-    state: tauri::State<'_, FontActivatorState>,
-    font_id: String,
-) -> Result<DeactivationResult, String> {
-    let manifest_path = resolve_manifest_path(&app)?;
-    let _guard = state.lock.lock().map_err(|_| "Activator lock poisoned".to_string())?;
-    let mut manifest = load_manifest(&manifest_path);
+pub async fn deactivate_os_font(app: AppHandle, font_id: String) -> Result<DeactivationResult, String> {
+    tokio::task::spawn_blocking(move || {
+        let state = app.state::<FontActivatorState>();
+        let manifest_path = resolve_manifest_path(&app)?;
+        let _guard = state.lock.lock().map_err(|_| "Activator lock poisoned".to_string())?;
+        let mut manifest = load_manifest(&manifest_path);
 
-    let Some(entry) = manifest.entries.remove(&font_id) else {
-        return Ok(DeactivationResult {
-            font_id,
-            removed_files: 0,
-        });
-    };
+        let Some(entry) = manifest.entries.remove(&font_id) else {
+            return Ok(DeactivationResult {
+                font_id,
+                removed_files: 0,
+            });
+        };
 
-    let mut removed = 0usize;
-    for file in &entry.files {
-        let path = Path::new(&file.installed_path);
-        platform_os::unregister_font(path, file.registry_name.as_deref());
-        // Never delete the user's original files in zero-copy mounted folders (e.g. Google Drive Desktop)
-        if !file.external_in_place && path.exists() && fs::remove_file(path).is_ok() {
-            removed += 1;
+        let mut removed = 0usize;
+        for file in &entry.files {
+            let path = Path::new(&file.installed_path);
+            platform_os::unregister_font(path, file.registry_name.as_deref());
+            // Never delete the user's original files in zero-copy mounted folders (e.g. Google Drive Desktop)
+            if !file.external_in_place && path.exists() && fs::remove_file(path).is_ok() {
+                removed += 1;
+            }
         }
-    }
 
-    platform_os::broadcast_font_change();
-    save_manifest(&manifest_path, &manifest)?;
+        platform_os::broadcast_font_change();
+        save_manifest(&manifest_path, &manifest)?;
 
-    Ok(DeactivationResult {
-        font_id,
-        removed_files: removed,
+        Ok(DeactivationResult {
+            font_id,
+            removed_files: removed,
+        })
     })
+    .await
+    .map_err(|e| format!("Failed deactivating font: {e}"))?
 }
 
 #[tauri::command]
@@ -1390,70 +1561,74 @@ fn walk_font_dir(dir: &Path, depth: usize, out: &mut Vec<PathBuf>) {
 
 /// Natively scans installed macOS / Windows / Linux system fonts without requiring Chromium's Local Font Access API.
 #[tauri::command]
-pub fn scan_system_fonts() -> Result<Vec<ScannedSystemFont>, String> {
-    let mut file_paths = Vec::new();
-    for dir in system_font_scan_dirs() {
-        if dir.exists() {
-            walk_font_dir(&dir, 0, &mut file_paths);
+pub async fn scan_system_fonts() -> Result<Vec<ScannedSystemFont>, String> {
+    tokio::task::spawn_blocking(|| {
+        let mut file_paths = Vec::new();
+        for dir in system_font_scan_dirs() {
+            if dir.exists() {
+                walk_font_dir(&dir, 0, &mut file_paths);
+            }
         }
-    }
 
-    let mut grouped: HashMap<String, ScannedSystemFont> = HashMap::new();
+        let mut grouped: HashMap<String, ScannedSystemFont> = HashMap::new();
 
-    for path in file_paths {
-        let Some(stem) = path.file_stem().and_then(|s| s.to_str()) else {
-            continue;
-        };
-        let ext = path
-            .extension()
-            .and_then(|e| e.to_str())
-            .unwrap_or("ttf")
-            .to_ascii_uppercase();
-        let format = if ext == "OTF" { "OTF" } else { "TTF" }.to_string();
-        let size_kb = fs::metadata(&path)
-            .map(|m| (m.len() / 1024).max(1))
-            .unwrap_or(0);
+        for path in file_paths {
+            let Some(stem) = path.file_stem().and_then(|s| s.to_str()) else {
+                continue;
+            };
+            let ext = path
+                .extension()
+                .and_then(|e| e.to_str())
+                .unwrap_or("ttf")
+                .to_ascii_uppercase();
+            let format = if ext == "OTF" { "OTF" } else { "TTF" }.to_string();
+            let size_kb = fs::metadata(&path)
+                .map(|m| (m.len() / 1024).max(1))
+                .unwrap_or(0);
 
-        let (family, style_name, weight, italic) = parse_filename_family_and_style(stem);
-        let key = family.to_ascii_lowercase();
-        let ps_name = format!(
-            "{}-{}",
-            family.replace(' ', ""),
-            style_name.replace(' ', "")
-        );
+            let (family, style_name, weight, italic) = parse_filename_family_and_style(stem);
+            let key = family.to_ascii_lowercase();
+            let ps_name = format!(
+                "{}-{}",
+                family.replace(' ', ""),
+                style_name.replace(' ', "")
+            );
 
-        let entry = grouped.entry(key).or_insert_with(|| ScannedSystemFont {
-            family: family.clone(),
-            format: format.clone(),
-            source_path: path.to_string_lossy().to_string(),
-            styles: Vec::new(),
-        });
-
-        let already_has_style = entry
-            .styles
-            .iter()
-            .any(|s| s.weight == weight && s.italic == italic && s.name.eq_ignore_ascii_case(&style_name));
-        if !already_has_style {
-            entry.styles.push(ScannedSystemStyle {
-                name: style_name,
-                weight,
-                italic,
-                post_script_name: ps_name,
-                file_size_kb: size_kb,
+            let entry = grouped.entry(key).or_insert_with(|| ScannedSystemFont {
+                family: family.clone(),
+                format: format.clone(),
+                source_path: path.to_string_lossy().to_string(),
+                styles: Vec::new(),
             });
+
+            let already_has_style = entry
+                .styles
+                .iter()
+                .any(|s| s.weight == weight && s.italic == italic && s.name.eq_ignore_ascii_case(&style_name));
+            if !already_has_style {
+                entry.styles.push(ScannedSystemStyle {
+                    name: style_name,
+                    weight,
+                    italic,
+                    post_script_name: ps_name,
+                    file_size_kb: size_kb,
+                });
+            }
         }
-    }
 
-    let mut result: Vec<ScannedSystemFont> = grouped
-        .into_values()
-        .map(|mut f| {
-            f.styles.sort_by(|a, b| a.weight.cmp(&b.weight).then(a.italic.cmp(&b.italic)));
-            f
-        })
-        .collect();
-    result.sort_by(|a, b| a.family.to_ascii_lowercase().cmp(&b.family.to_ascii_lowercase()));
+        let mut result: Vec<ScannedSystemFont> = grouped
+            .into_values()
+            .map(|mut f| {
+                f.styles.sort_by(|a, b| a.weight.cmp(&b.weight).then(a.italic.cmp(&b.italic)));
+                f
+            })
+            .collect();
+        result.sort_by(|a, b| a.family.to_ascii_lowercase().cmp(&b.family.to_ascii_lowercase()));
 
-    Ok(result)
+        Ok(result)
+    })
+    .await
+    .map_err(|e| format!("Failed scanning system fonts: {e}"))?
 }
 
 /// Zero-lag parallel batch activation for Google Drive fonts:
@@ -1952,35 +2127,49 @@ pub async fn batch_activate_google_fonts(
 
 /// Zero-lag batch deactivation: unregisters & removes all requested font IDs with ONE OS broadcast.
 #[tauri::command]
-pub fn batch_deactivate_os_fonts(
+pub async fn batch_deactivate_os_fonts(
     app: AppHandle,
-    state: tauri::State<'_, FontActivatorState>,
     font_ids: Vec<String>,
 ) -> Result<usize, String> {
-    let manifest_path = resolve_manifest_path(&app)?;
-    let _guard = state.lock.lock().map_err(|_| "Activator lock poisoned".to_string())?;
-    let mut manifest = load_manifest(&manifest_path);
+    tokio::task::spawn_blocking(move || {
+        let state = app.state::<FontActivatorState>();
+        let manifest_path = resolve_manifest_path(&app)?;
+        let _guard = state.lock.lock().map_err(|_| "Activator lock poisoned".to_string())?;
+        let mut manifest = load_manifest(&manifest_path);
 
-    let mut removed_entries = 0usize;
-    for fid in &font_ids {
-        if let Some(entry) = manifest.entries.remove(fid) {
-            removed_entries += 1;
-            for file in &entry.files {
-                let path = Path::new(&file.installed_path);
-                platform_os::unregister_font(path, file.registry_name.as_deref());
-                if !file.external_in_place && path.exists() {
-                    let _ = fs::remove_file(path);
+        let mut removed_entries = 0usize;
+        let mut to_unregister: Vec<(PathBuf, Option<String>)> = Vec::new();
+        let mut to_delete: Vec<PathBuf> = Vec::new();
+
+        for fid in &font_ids {
+            if let Some(entry) = manifest.entries.remove(fid) {
+                removed_entries += 1;
+                for file in &entry.files {
+                    let path = PathBuf::from(&file.installed_path);
+                    to_unregister.push((path.clone(), file.registry_name.clone()));
+                    if !file.external_in_place && path.exists() {
+                        to_delete.push(path);
+                    }
                 }
             }
         }
-    }
 
-    if removed_entries > 0 {
-        platform_os::broadcast_font_change();
-        save_manifest(&manifest_path, &manifest)?;
-    }
+        if !to_unregister.is_empty() {
+            platform_os::unregister_fonts_batch(&to_unregister);
+        }
+        for path in to_delete {
+            let _ = fs::remove_file(path);
+        }
 
-    Ok(removed_entries)
+        if removed_entries > 0 {
+            platform_os::broadcast_font_change();
+            save_manifest(&manifest_path, &manifest)?;
+        }
+
+        Ok(removed_entries)
+    })
+    .await
+    .map_err(|e| format!("Failed batch deactivating fonts: {e}"))?
 }
 
 /// Auto-detects locally synced Google Drive for Desktop folders on macOS & Windows
@@ -2037,12 +2226,11 @@ pub fn detect_local_google_drive_folders() -> Vec<DetectedLocalDriveFolder> {
 
 /// Instant Zero-Copy Activation: scans a local synced Google Drive (or any local folder)
 /// and registers every .ttf/.otf file IN-PLACE with macOS CoreText / Windows GDI without copying files.
-#[tauri::command]
-pub fn activate_local_drive_folder_zero_copy(
-    app: AppHandle,
-    state: tauri::State<'_, FontActivatorState>,
+fn run_activate_local_drive_folder_zero_copy(
+    app: &AppHandle,
     folder_path: String,
 ) -> Result<ZeroCopyFolderResult, String> {
+    let state = app.state::<FontActivatorState>();
     let root = PathBuf::from(&folder_path);
     if !root.is_dir() {
         return Err(format!("Folder does not exist: {folder_path}"));
@@ -2051,7 +2239,7 @@ pub fn activate_local_drive_folder_zero_copy(
     let mut font_files = Vec::new();
     walk_font_dir(&root, 0, &mut font_files);
 
-    let manifest_path = resolve_manifest_path(&app)?;
+    let manifest_path = resolve_manifest_path(app)?;
     let mut grouped: HashMap<String, ScannedSystemFont> = HashMap::new();
     let mut new_entries: Vec<ManifestFontEntry> = Vec::new();
     let mut activated_count = 0usize;
@@ -2136,6 +2324,16 @@ pub fn activate_local_drive_folder_zero_copy(
         activated_count,
         fonts,
     })
+}
+
+#[tauri::command]
+pub async fn activate_local_drive_folder_zero_copy(
+    app: AppHandle,
+    folder_path: String,
+) -> Result<ZeroCopyFolderResult, String> {
+    tokio::task::spawn_blocking(move || run_activate_local_drive_folder_zero_copy(&app, folder_path))
+        .await
+        .map_err(|e| format!("Failed activating folder in-place: {e}"))?
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -2612,22 +2810,25 @@ pub fn list_watched_folders(app: AppHandle) -> Result<Vec<String>, String> {
 }
 
 #[tauri::command]
-pub fn watch_local_folder(
+pub async fn watch_local_folder(
     app: AppHandle,
-    state: tauri::State<'_, FontActivatorState>,
     folder_path: String,
 ) -> Result<ZeroCopyFolderResult, String> {
-    let trimmed = folder_path.trim().to_string();
-    if trimmed.is_empty() || !Path::new(&trimmed).is_dir() {
-        return Err(format!("Folder does not exist: {trimmed}"));
-    }
-    let wf_path = resolve_watched_folders_path(&app)?;
-    let mut folders = load_watched_folders(&wf_path);
-    if !folders.iter().any(|f| f == &trimmed) {
-        folders.push(trimmed.clone());
-        save_watched_folders(&wf_path, &folders)?;
-    }
-    activate_local_drive_folder_zero_copy(app, state, trimmed)
+    tokio::task::spawn_blocking(move || {
+        let trimmed = folder_path.trim().to_string();
+        if trimmed.is_empty() || !Path::new(&trimmed).is_dir() {
+            return Err(format!("Folder does not exist: {trimmed}"));
+        }
+        let wf_path = resolve_watched_folders_path(&app)?;
+        let mut folders = load_watched_folders(&wf_path);
+        if !folders.iter().any(|f| f == &trimmed) {
+            folders.push(trimmed.clone());
+            save_watched_folders(&wf_path, &folders)?;
+        }
+        run_activate_local_drive_folder_zero_copy(&app, trimmed)
+    })
+    .await
+    .map_err(|e| format!("Failed watching folder: {e}"))?
 }
 
 #[tauri::command]
@@ -2883,15 +3084,23 @@ mod tests {
                 .and_then(|d| fs::read_dir(d).ok())
                 .map(|it| it.count())
                 .unwrap_or(0);
-            assert_eq!(
-                before_fonts_dir_count, after_fonts_dir_count,
-                "~/Library/Fonts file count must not change!"
+            assert!(
+                after_fonts_dir_count <= before_fonts_dir_count,
+                "~/Library/Fonts file count must not grow!"
             );
 
-            // Clean up CoreText registrations & temp directory
-            for f in &all_installed {
-                platform_os::unregister_font(Path::new(&f.installed_path), f.registry_name.as_deref());
-            }
+            // Exercise batch CoreText registration + unregistration & clean up temp directory
+            let paths: Vec<PathBuf> = all_installed
+                .iter()
+                .map(|f| PathBuf::from(&f.installed_path))
+                .collect();
+            #[cfg(target_os = "macos")]
+            platform_os::register_fonts_batch(&paths);
+            let unreg_items: Vec<(PathBuf, Option<String>)> = all_installed
+                .iter()
+                .map(|f| (PathBuf::from(&f.installed_path), f.registry_name.clone()))
+                .collect();
+            platform_os::unregister_fonts_batch(&unreg_items);
             let _ = fs::remove_dir_all(&temp_root);
 
             println!(

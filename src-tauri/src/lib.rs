@@ -28,8 +28,9 @@ pub fn run() {
         .plugin(tauri_plugin_process::init())
         .manage(FontActivatorState::default())
         .setup(|app| {
-            // Start background watched-folder auto-activator
+            // Start background watched-folder auto-activator & one-time macOS in-place cleanup
             font_activator::start_watched_folder_poller(app.handle().clone());
+            font_activator::start_legacy_macos_migration(app.handle().clone());
 
             // Build native macOS Menu Bar / Windows System Tray icon
             let show_item = MenuItem::with_id(app, "show", "Show Fontainer", true, None::<&str>)?;
