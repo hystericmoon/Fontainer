@@ -11,7 +11,11 @@ import {
   Trash2,
 } from 'lucide-react';
 import type { FontFamily, FontList, PreviewSettings } from '../types/font';
-import { buildOpenTypeFeatureSettings, generateFontCssSnippet } from '../utils/fontFilter';
+import {
+  buildOpenTypeFeatureSettings,
+  generateFontCssSnippet,
+  resolvePreviewWeight,
+} from '../utils/fontFilter';
 import {
   ensureAdobeKitStylesheet,
   ensureCustomFontLoaded,
@@ -100,6 +104,7 @@ const FontRowComponent: React.FC<FontRowProps> = ({
   const featureSettings = buildOpenTypeFeatureSettings(preview.openType);
   const specimenText = preview.text.trim() || font.name;
   const activeStylesCount = font.styles.filter((s) => s.activated).length;
+  const resolvedWeight = resolvePreviewWeight(font, preview.fontWeight ?? 400);
 
   const variationSettings =
     font.isVariable && preview.variableAxes
@@ -108,6 +113,7 @@ const FontRowComponent: React.FC<FontRowProps> = ({
 
   const specimenStyle: React.CSSProperties = {
     fontFamily: font.cssFamily,
+    fontWeight: resolvedWeight,
     fontSize: `${preview.fontSize}px`,
     lineHeight: preview.lineHeight,
     letterSpacing: `${preview.letterSpacing}em`,
@@ -312,6 +318,7 @@ const FontRowComponent: React.FC<FontRowProps> = ({
             className="space-y-1.5 max-w-3xl"
             style={{
               fontFamily: font.cssFamily,
+              fontWeight: resolvedWeight,
               fontFeatureSettings: featureSettings,
               fontVariationSettings: variationSettings,
               color: preview.foregroundColor || undefined,
@@ -321,8 +328,11 @@ const FontRowComponent: React.FC<FontRowProps> = ({
               {font.classification} · {font.foundry}
             </div>
             <div
-              className="font-semibold tracking-tight leading-tight text-neutral-950 dark:text-neutral-50"
-              style={{ fontSize: `${Math.min(Math.max(preview.fontSize, 22), 46)}px` }}
+              className="tracking-tight leading-tight text-neutral-950 dark:text-neutral-50"
+              style={{
+                fontSize: `${Math.min(Math.max(preview.fontSize, 22), 46)}px`,
+                fontWeight: resolvedWeight,
+              }}
             >
               {specimenText}
             </div>
@@ -336,6 +346,7 @@ const FontRowComponent: React.FC<FontRowProps> = ({
             className="max-w-xl rounded-xl border border-[var(--color-border)] bg-black/[0.02] dark:bg-white/[0.03] p-3.5 flex items-center justify-between gap-4"
             style={{
               fontFamily: font.cssFamily,
+              fontWeight: resolvedWeight,
               fontFeatureSettings: featureSettings,
               fontVariationSettings: variationSettings,
               color: preview.foregroundColor || undefined,
@@ -343,7 +354,10 @@ const FontRowComponent: React.FC<FontRowProps> = ({
           >
             <div className="min-w-0 space-y-1">
               <div className="text-[11px] font-medium opacity-60">Monthly Recurring Revenue</div>
-              <div className="text-[26px] font-semibold tracking-tight leading-none text-neutral-950 dark:text-neutral-50">
+              <div
+                className="text-[26px] tracking-tight leading-none text-neutral-950 dark:text-neutral-50"
+                style={{ fontWeight: resolvedWeight }}
+              >
                 $48,290.00
               </div>
               <div className="text-[12.5px] opacity-75 truncate">{specimenText}</div>
@@ -357,14 +371,18 @@ const FontRowComponent: React.FC<FontRowProps> = ({
             className="py-1 space-y-1"
             style={{
               fontFamily: font.cssFamily,
+              fontWeight: resolvedWeight,
               fontFeatureSettings: featureSettings,
               fontVariationSettings: variationSettings,
               color: preview.foregroundColor || undefined,
             }}
           >
             <div
-              className="font-bold tracking-tight leading-[1.02] text-neutral-950 dark:text-neutral-50 truncate"
-              style={{ fontSize: `${Math.min(Math.max(preview.fontSize * 1.45, 36), 78)}px` }}
+              className="tracking-tight leading-[1.02] text-neutral-950 dark:text-neutral-50 truncate"
+              style={{
+                fontSize: `${Math.min(Math.max(preview.fontSize * 1.45, 36), 78)}px`,
+                fontWeight: resolvedWeight,
+              }}
             >
               {font.name}
             </div>

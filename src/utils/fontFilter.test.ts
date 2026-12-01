@@ -10,7 +10,9 @@ import {
   formatFileSize,
   formatFontVersion,
   generateFontCssSnippet,
+  getWeightLabel,
   matchesSmartList,
+  resolvePreviewWeight,
 } from './fontFilter';
 import type { FontFamily, FontList, SmartList } from '../types/font';
 
@@ -245,4 +247,17 @@ test('countActiveFilterFacets and formatting utilities work accurately', () => {
   const css = generateFontCssSnippet(SAMPLE_FONTS[0]);
   assert.match(css, /Fraunces/);
   assert.match(css, /@import url/);
+});
+
+test('getWeightLabel and resolvePreviewWeight handle variable and static families', () => {
+  assert.deepEqual(getWeightLabel(100), { name: 'Thin', short: 'Thin' });
+  assert.deepEqual(getWeightLabel(400), { name: 'Regular', short: 'Reg' });
+  assert.deepEqual(getWeightLabel(700), { name: 'Bold', short: 'Bold' });
+
+  // Variable font keeps exact requested weight
+  assert.equal(resolvePreviewWeight(SAMPLE_FONTS[0], 600), 600);
+  // Static font (400 & 700) snaps to nearest available style weight
+  const staticFont = { ...SAMPLE_FONTS[1], isVariable: false };
+  assert.equal(resolvePreviewWeight(staticFont, 300), 400);
+  assert.equal(resolvePreviewWeight(staticFont, 600), 700);
 });

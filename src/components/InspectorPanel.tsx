@@ -23,6 +23,7 @@ import {
   buildOpenTypeFeatureSettings,
   formatFileSize,
   generateFontCssSnippet,
+  getWeightLabel,
 } from '../utils/fontFilter';
 import {
   ensureAdobeKitStylesheet,
@@ -394,6 +395,7 @@ export const InspectorPanel: React.FC<InspectorPanelProps> = ({
                   onClick={() =>
                     onUpdatePreview({
                       fontSize: 34,
+                      fontWeight: 400,
                       lineHeight: 1.25,
                       letterSpacing: 0,
                       foregroundColor: '',
@@ -421,6 +423,27 @@ export const InspectorPanel: React.FC<InspectorPanelProps> = ({
                   max={96}
                   value={preview.fontSize}
                   onChange={(e) => onUpdatePreview({ fontSize: Number(e.target.value) })}
+                  className="mac-slider w-full"
+                />
+              </div>
+
+              <div>
+                <div className="flex justify-between text-[11px] mb-1">
+                  <label htmlFor="insp-weight" className="text-neutral-600 dark:text-neutral-300">
+                    Weight
+                  </label>
+                  <span className="font-code tabular-nums text-neutral-500">
+                    {preview.fontWeight ?? 400} · {getWeightLabel(preview.fontWeight ?? 400).name}
+                  </span>
+                </div>
+                <input
+                  id="insp-weight"
+                  type="range"
+                  min={100}
+                  max={900}
+                  step={100}
+                  value={preview.fontWeight ?? 400}
+                  onChange={(e) => onUpdatePreview({ fontWeight: Number(e.target.value) })}
                   className="mac-slider w-full"
                 />
               </div>

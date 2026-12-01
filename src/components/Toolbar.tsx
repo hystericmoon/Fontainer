@@ -37,6 +37,7 @@ import type {
   ThemeMode,
   ViewMode,
 } from '../types/font';
+import { getWeightLabel } from '../utils/fontFilter';
 
 interface ToolbarProps {
   title: string;
@@ -323,7 +324,7 @@ export const Toolbar: React.FC<ToolbarProps> = ({
       {/* Row 2: Live Preview Specimen Controls */}
       <div className="h-10 px-3 flex items-center justify-between gap-3 bg-[#F7F7F7] dark:bg-[#1E1E1E]">
         {/* Live Preview Text Input + Presets */}
-        <div className="relative flex items-center flex-1 min-w-[200px] max-w-[540px] gap-1.5">
+        <div className="relative flex items-center flex-1 min-w-[180px] max-w-[460px] gap-1.5">
           <Type aria-hidden="true" className="w-3.5 h-3.5 text-neutral-400 shrink-0" />
           <input
             type="text"
@@ -375,7 +376,7 @@ export const Toolbar: React.FC<ToolbarProps> = ({
           </div>
         </div>
 
-        {/* Font Size Slider + Case + Alignment + Sort */}
+        {/* Font Size & Weight Sliders + Case + Alignment + Sort */}
         <div className="flex items-center gap-3 shrink-0">
           {/* Font Size Slider */}
           <div className="flex items-center gap-2">
@@ -393,7 +394,30 @@ export const Toolbar: React.FC<ToolbarProps> = ({
               value={preview.fontSize}
               onChange={(e) => onUpdatePreview({ fontSize: Number(e.target.value) })}
               aria-label="Preview font size"
-              className="mac-slider w-24"
+              className="mac-slider w-20"
+            />
+          </div>
+
+          {/* Font Weight Slider (100–900) */}
+          <div className="flex items-center gap-2">
+            <label
+              htmlFor="preview-font-weight"
+              onDoubleClick={() => onUpdatePreview({ fontWeight: 400 })}
+              title={`Preview weight: ${preview.fontWeight ?? 400} (${getWeightLabel(preview.fontWeight ?? 400).name}) — double-click to reset`}
+              className="text-[11px] font-code tabular-nums text-neutral-500 dark:text-neutral-400 w-[74px] whitespace-nowrap text-right shrink-0 cursor-pointer select-none"
+            >
+              {preview.fontWeight ?? 400} {getWeightLabel(preview.fontWeight ?? 400).short}
+            </label>
+            <input
+              id="preview-font-weight"
+              type="range"
+              min={100}
+              max={900}
+              step={100}
+              value={preview.fontWeight ?? 400}
+              onChange={(e) => onUpdatePreview({ fontWeight: Number(e.target.value) })}
+              aria-label="Preview font weight"
+              className="mac-slider w-20"
             />
           </div>
 

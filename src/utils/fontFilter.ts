@@ -380,3 +380,45 @@ export function formatFileSize(totalKb: number): string {
   }
   return `${Math.round(totalKb)} KB`;
 }
+
+const WEIGHT_NAMES: Record<number, { name: string; short: string }> = {
+  100: { name: 'Thin', short: 'Thin' },
+  200: { name: 'ExtraLight', short: 'XLight' },
+  300: { name: 'Light', short: 'Light' },
+  400: { name: 'Regular', short: 'Reg' },
+  500: { name: 'Medium', short: 'Med' },
+  600: { name: 'SemiBold', short: 'Semi' },
+  700: { name: 'Bold', short: 'Bold' },
+  800: { name: 'ExtraBold', short: 'XBold' },
+  900: { name: 'Black', short: 'Black' },
+};
+
+/** Returns full and short labels for CSS weights 100..900. */
+export function getWeightLabel(weight: number): { name: string; short: string } {
+  const snapped = Math.min(900, Math.max(100, Math.round(weight / 100) * 100));
+  return WEIGHT_NAMES[snapped] ?? { name: 'Regular', short: 'Reg' };
+}
+
+/**
+ * Resolves the target batch preview weight for a font family:
+ * variable fonts use the exact weight, while static fonts snap to the nearest
+ * available style weight so single-weight faces don't trigger browser faux-bold.
+ */
+export function resolvePreviewWeight(font: FontFamily, targetWeight: number): number {
+  const clamped = Math.min(900, Math.max(100, targetWeight));
+  if (font.isVariable || font.styles.length === 0) return clamped;
+
+  let bestWeight = font.styles[0].weight;
+  let bestDist = Math.abs(bestWeight - clamped);
+  let bestItalic = font.styles[0].italic;
+
+  for (const style of font.styles) {
+    const dist = Math.abs(style.weight - clamped);
+    if (dist < bestDist || (dist === bestDist && !style.italic && bestItalic)) {
+      bestWeight = style.weight;
+      bestDist = dist;
+      bestItalic = style.italic;
+    }
+  }
+  return bestWeight;
+}

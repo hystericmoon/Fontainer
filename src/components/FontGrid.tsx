@@ -2,7 +2,7 @@ import React, { useEffect, useMemo, useRef } from 'react';
 import { Switch } from '@astryxdesign/core/Switch';
 import { Columns2, Star } from 'lucide-react';
 import type { FontFamily, PreviewSettings } from '../types/font';
-import { buildOpenTypeFeatureSettings } from '../utils/fontFilter';
+import { buildOpenTypeFeatureSettings, resolvePreviewWeight } from '../utils/fontFilter';
 import {
   ensureAdobeKitStylesheet,
   ensureCustomFontLoaded,
@@ -155,7 +155,12 @@ const FontGridCard: React.FC<{
           }`}
           style={{
             fontFamily: font.cssFamily,
+            fontWeight: resolvePreviewWeight(font, preview.fontWeight ?? 400),
             fontFeatureSettings: featureSettings,
+            fontVariationSettings:
+              font.isVariable && preview.variableAxes
+                ? `"wght" ${preview.variableAxes.wght}, "wdth" ${preview.variableAxes.wdth}, "slnt" ${preview.variableAxes.slnt}, "opsz" ${preview.variableAxes.opsz}`
+                : undefined,
             color: preview.foregroundColor || undefined,
           }}
         >
@@ -169,8 +174,13 @@ const FontGridCard: React.FC<{
           }`}
           style={{
             fontFamily: font.cssFamily,
+            fontWeight: resolvePreviewWeight(font, preview.fontWeight ?? 400),
             fontSize: `${Math.min(Math.max(preview.fontSize * 0.55, 14), 24)}px`,
             fontFeatureSettings: featureSettings,
+            fontVariationSettings:
+              font.isVariable && preview.variableAxes
+                ? `"wght" ${preview.variableAxes.wght}, "wdth" ${preview.variableAxes.wdth}, "slnt" ${preview.variableAxes.slnt}, "opsz" ${preview.variableAxes.opsz}`
+                : undefined,
             textTransform: preview.textCase === 'none' ? undefined : preview.textCase,
             color: preview.foregroundColor || undefined,
           }}

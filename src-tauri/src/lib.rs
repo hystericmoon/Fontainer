@@ -111,6 +111,7 @@ pub fn run() {
             font_activator::set_session_only_mode,
             font_activator::activate_google_font,
             font_activator::activate_fontshare_font,
+            font_activator::batch_activate_fontshare_fonts,
             font_activator::activate_url_font,
             font_activator::activate_font_binary,
             font_activator::activate_cached_font,

@@ -178,6 +178,7 @@ export interface VariableAxesState {
 export interface PreviewSettings {
   text: string;
   fontSize: number;
+  fontWeight?: number;
   lineHeight: number;
   letterSpacing: number;
   textCase: TextCaseMode;

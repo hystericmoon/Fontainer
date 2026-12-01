@@ -27,6 +27,7 @@ import {
   activateLocalDriveFolderZeroCopy,
   activateUrlFontInOs,
   batchActivateDriveFonts,
+  batchActivateFontshareFonts,
   batchActivateGoogleFonts,
   batchDeactivateOsFonts,
   deactivateOsFont,
@@ -42,6 +43,7 @@ import {
   watchLocalFolder,
   type DetectedLocalDriveFolder,
   type DriveBatchFontItem,
+  type FontshareBatchFontItem,
 } from '../services/desktopFontActivator';
 import {
   clearGoogleDriveAccessToken,
@@ -236,6 +238,7 @@ export function useFontainerStore() {
   const osSkippedIdsRef = useRef<Set<string>>(new Set());
   const osReconcileRunningRef = useRef(false);
   const osReconcileDirtyRef = useRef(false);
+  const batchOpInProgressRef = useRef(false);
 
   // Debounced Firestore write buffers (prevents per-keystroke / per-slider-tick write floods)
   const workspacePatchTimerRef = useRef<number | null>(null);
@@ -1042,96 +1045,138 @@ export function useFontainerStore() {
           .slice(0, topLimit);
       }
 
-      const ids = libFonts.map((f) => f.id);
-      const { appliedIds } = batchSetActivation(ids, active, { skipDuplicates: active });
-      const appliedSet = new Set(appliedIds);
-      const targetFonts = active ? libFonts.filter((f) => appliedSet.has(f.id)) : libFonts;
+      const handlesBatchInDesktop =
+        isDesktop &&
+        (!active ||
+          libraryId === 'lib-google' ||
+          libraryId === 'lib-fontshare' ||
+          libraryId === 'lib-gdrive');
+      if (handlesBatchInDesktop) {
+        batchOpInProgressRef.current = true;
+      }
 
-      if (isDesktop && !active) {
-        const osIdsToRemove: string[] = [];
-        for (const f of libFonts) {
-          osIdsToRemove.push(f.id);
-          if (f.driveFiles) {
-            for (const df of f.driveFiles) osIdsToRemove.push(df.fontId);
+      try {
+        const ids = libFonts.map((f) => f.id);
+        const { appliedIds } = batchSetActivation(ids, active, { skipDuplicates: active });
+        const appliedSet = new Set(appliedIds);
+        const targetFonts = active ? libFonts.filter((f) => appliedSet.has(f.id)) : libFonts;
+
+        if (isDesktop && !active) {
+          const osIdsToRemove: string[] = [];
+          for (const f of libFonts) {
+            osIdsToRemove.push(f.id);
+            if (f.driveFiles) {
+              for (const df of f.driveFiles) osIdsToRemove.push(df.fontId);
+            }
           }
-        }
-        try {
-          await batchDeactivateOsFonts(Array.from(new Set(osIdsToRemove)));
-          for (const id of osIdsToRemove) osActiveIdsRef.current.delete(id);
-          setOsActiveCount(osActiveIdsRef.current.size);
-        } catch {
-          // reconcile loop will retry cleanly
-        }
-      } else if (isDesktop && active && libraryId === 'lib-google') {
-        const batchItems = targetFonts.map((f) => ({
-          fontId: f.id,
-          familyName: f.name,
-          styles: f.styles.map((s) => ({ weight: s.weight, italic: s.italic })),
-        }));
-        if (batchItems.length > 0) {
-          setBulkProgress({
-            label: `Activating ${batchItems.length.toLocaleString()} Google Fonts (parallel)`,
-            completed: 0,
-            total: batchItems.length,
-          });
           try {
-            const summary = await batchActivateGoogleFonts(batchItems);
-            if (summary) {
-              osActiveIdsRef.current = new Set(summary.activeFontIds);
-              setOsActiveCount(summary.activeFontIds.length);
-              showToast(
-                `Activated ${summary.activated + summary.skipped} Google Fonts in OS with zero lag`,
-              );
-            }
-          } finally {
-            setBulkProgress(null);
+            await batchDeactivateOsFonts(Array.from(new Set(osIdsToRemove)));
+            for (const id of osIdsToRemove) osActiveIdsRef.current.delete(id);
+            setOsActiveCount(osActiveIdsRef.current.size);
+          } catch {
+            // reconcile loop will retry cleanly
           }
-        }
-      } else if (isDesktop && active && libraryId === 'lib-gdrive') {
-        const token = getGoogleDriveAccessToken() ?? '';
-        const batchItems: DriveBatchFontItem[] = [];
-        for (const f of targetFonts) {
-          if (f.driveFiles && f.driveFiles.length > 0) {
-            for (const df of f.driveFiles) {
-              batchItems.push({
-                fontId: df.fontId,
-                fileId: df.fileId,
-                displayName: f.name,
-                fileName: df.fileName,
-              });
-            }
-          } else if (f.driveFileId && f.driveFileName) {
-            batchItems.push({
-              fontId: f.id,
-              fileId: f.driveFileId,
-              displayName: f.name,
-              fileName: f.driveFileName,
+        } else if (isDesktop && active && libraryId === 'lib-google') {
+          const batchItems = targetFonts.map((f) => ({
+            fontId: f.id,
+            familyName: f.name,
+            styles: f.styles.map((s) => ({ weight: s.weight, italic: s.italic })),
+          }));
+          if (batchItems.length > 0) {
+            setBulkProgress({
+              label: `Activating ${batchItems.length.toLocaleString()} Google Fonts (parallel)`,
+              completed: 0,
+              total: batchItems.length,
             });
-          }
-        }
-        if (batchItems.length > 0) {
-          setBulkProgress({
-            label: 'Activating Google Drive fonts',
-            completed: 0,
-            total: batchItems.length,
-          });
-          try {
-            const summary = await batchActivateDriveFonts(token, batchItems);
-            if (summary) {
-              osActiveIdsRef.current = new Set(summary.activeFontIds);
-              setOsActiveCount(summary.activeFontIds.length);
-              if (summary.authExpired) {
-                invalidateDriveToken();
-                showToast('Reconnect Google Drive to download remaining uncached fonts');
-              } else {
+            try {
+              const summary = await batchActivateGoogleFonts(batchItems);
+              if (summary) {
+                osActiveIdsRef.current = new Set(summary.activeFontIds);
+                setOsActiveCount(summary.activeFontIds.length);
                 showToast(
-                  `Activated ${summary.activated + summary.skipped} Google Drive font files with zero lag`,
+                  `Activated ${summary.activated + summary.skipped} Google Fonts in OS with zero lag`,
                 );
               }
+            } finally {
+              setBulkProgress(null);
             }
-          } finally {
-            setBulkProgress(null);
           }
+        } else if (isDesktop && active && libraryId === 'lib-fontshare') {
+          const batchItems: FontshareBatchFontItem[] = targetFonts.map((f) => ({
+            fontId: f.id,
+            slug: f.fontshareSlug || f.id.slice(3),
+            familyName: f.name,
+          }));
+          if (batchItems.length > 0) {
+            setBulkProgress({
+              label: `Activating ${batchItems.length.toLocaleString()} Fontshare families`,
+              completed: 0,
+              total: batchItems.length,
+            });
+            try {
+              const summary = await batchActivateFontshareFonts(batchItems);
+              if (summary) {
+                osActiveIdsRef.current = new Set(summary.activeFontIds);
+                setOsActiveCount(summary.activeFontIds.length);
+                showToast(
+                  `Activated ${summary.activated + summary.skipped} Fontshare families in OS with zero lag`,
+                );
+              }
+            } finally {
+              setBulkProgress(null);
+            }
+          }
+        } else if (isDesktop && active && libraryId === 'lib-gdrive') {
+          const token = getGoogleDriveAccessToken() ?? '';
+          const batchItems: DriveBatchFontItem[] = [];
+          for (const f of targetFonts) {
+            if (f.driveFiles && f.driveFiles.length > 0) {
+              for (const df of f.driveFiles) {
+                batchItems.push({
+                  fontId: df.fontId,
+                  fileId: df.fileId,
+                  displayName: f.name,
+                  fileName: df.fileName,
+                });
+              }
+            } else if (f.driveFileId && f.driveFileName) {
+              batchItems.push({
+                fontId: f.id,
+                fileId: f.driveFileId,
+                displayName: f.name,
+                fileName: f.driveFileName,
+              });
+            }
+          }
+          if (batchItems.length > 0) {
+            setBulkProgress({
+              label: 'Activating Google Drive fonts',
+              completed: 0,
+              total: batchItems.length,
+            });
+            try {
+              const summary = await batchActivateDriveFonts(token, batchItems);
+              if (summary) {
+                osActiveIdsRef.current = new Set(summary.activeFontIds);
+                setOsActiveCount(summary.activeFontIds.length);
+                if (summary.authExpired) {
+                  invalidateDriveToken();
+                  showToast('Reconnect Google Drive to download remaining uncached fonts');
+                } else {
+                  showToast(
+                    `Activated ${summary.activated + summary.skipped} Google Drive font files with zero lag`,
+                  );
+                }
+              }
+            } finally {
+              setBulkProgress(null);
+            }
+          }
+        }
+      } finally {
+        if (handlesBatchInDesktop) {
+          batchOpInProgressRef.current = false;
+          setOsSyncNonce((n) => n + 1);
         }
       }
     },
@@ -1741,7 +1786,16 @@ export function useFontainerStore() {
   const updatePreview = useCallback(
     (patch: Partial<PreviewSettings>) => {
       setPreview((prev) => {
-        const next = { ...prev, ...patch };
+        const syncedAxes =
+          patch.fontWeight !== undefined && patch.variableAxes === undefined
+            ? {
+                wght: patch.fontWeight,
+                wdth: prev.variableAxes?.wdth ?? 100,
+                slnt: prev.variableAxes?.slnt ?? 0,
+                opsz: prev.variableAxes?.opsz ?? 14,
+              }
+            : prev.variableAxes;
+        const next = { ...prev, ...patch, variableAxes: syncedAxes };
         if (user && (patch.text !== undefined || patch.fontSize !== undefined)) {
           if (patch.text !== undefined) pendingWorkspacePatchRef.current.previewText = patch.text;
           if (patch.fontSize !== undefined) pendingWorkspacePatchRef.current.previewFontSize = patch.fontSize;
@@ -1945,8 +1999,10 @@ export function useFontainerStore() {
     if (!isDesktop || !osReady) return;
     // Wait for initial Firestore snapshot when signed in so startup never deactivates synced fonts
     if (user && !cloudSynced) return;
+    if (batchOpInProgressRef.current) return;
 
     const runReconcile = async () => {
+      if (batchOpInProgressRef.current) return;
       if (osReconcileRunningRef.current) {
         osReconcileDirtyRef.current = true;
         return;
@@ -1989,8 +2045,9 @@ export function useFontainerStore() {
             }
           }
 
-          // 2. Activate newly active Google Fonts, Google Drive fonts, and local .ttf/.otf fonts
+          // 2. Activate newly active Google Fonts, Fontshare fonts, Google Drive fonts, and local .ttf/.otf fonts
           const waitingDrive: string[] = [];
+          const pendingFontshare: FontshareBatchFontItem[] = [];
 
           for (const targetId of desiredActiveIds) {
             if (osActiveIdsRef.current.has(targetId) || osSkippedIdsRef.current.has(targetId)) {
@@ -2020,20 +2077,15 @@ export function useFontainerStore() {
               continue;
             }
 
-            // A2) Fontshare Fonts -> Rust downloads official zip, extracts .otf/.ttf & registers with OS
+            // A2) Fontshare Fonts -> queue for bounded batch activation (or single if 1)
             if (targetId.startsWith('fs-')) {
               const fsFont = fontshareFontsRef.current.find((f) => f.id === targetId);
+              if (!fsFont && fontshareFontsRef.current.length === 0) {
+                continue; // Catalog still loading; effect will re-run once loaded
+              }
               const slug = fsFont?.fontshareSlug || targetId.slice(3);
               const displayName = fsFont?.name || slug;
-              try {
-                const res = await activateFontshareFontInOs(targetId, slug, displayName);
-                if (res?.installed) {
-                  osActiveIdsRef.current.add(targetId);
-                  if (!res.alreadyActive) totalActivated += 1;
-                }
-              } catch {
-                osSkippedIdsRef.current.add(targetId);
-              }
+              pendingFontshare.push({ fontId: targetId, slug, familyName: displayName });
               continue;
             }
 
@@ -2176,6 +2228,43 @@ export function useFontainerStore() {
                   osSkippedIdsRef.current.add(targetId);
                 }
               }
+            }
+          }
+
+          if (pendingFontshare.length === 1) {
+            const item = pendingFontshare[0];
+            try {
+              const res = await activateFontshareFontInOs(item.fontId, item.slug, item.familyName);
+              if (res?.installed) {
+                osActiveIdsRef.current.add(item.fontId);
+                if (!res.alreadyActive) totalActivated += 1;
+              }
+            } catch {
+              osSkippedIdsRef.current.add(item.fontId);
+            }
+          } else if (pendingFontshare.length > 1) {
+            setBulkProgress({
+              label: `Activating ${pendingFontshare.length.toLocaleString()} Fontshare families`,
+              completed: 0,
+              total: pendingFontshare.length,
+            });
+            try {
+              const summary = await batchActivateFontshareFonts(pendingFontshare);
+              if (summary) {
+                osActiveIdsRef.current = new Set(summary.activeFontIds);
+                totalActivated += summary.activated;
+                for (const item of pendingFontshare) {
+                  if (!osActiveIdsRef.current.has(item.fontId)) {
+                    osSkippedIdsRef.current.add(item.fontId);
+                  }
+                }
+              }
+            } catch {
+              for (const item of pendingFontshare) {
+                osSkippedIdsRef.current.add(item.fontId);
+              }
+            } finally {
+              setBulkProgress(null);
             }
           }
 

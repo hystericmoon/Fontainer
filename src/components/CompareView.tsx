@@ -2,7 +2,7 @@ import React, { useEffect, useState } from 'react';
 import { Button } from '@astryxdesign/core/Button';
 import { Plus, X } from 'lucide-react';
 import type { FontFamily, PreviewSettings } from '../types/font';
-import { buildOpenTypeFeatureSettings } from '../utils/fontFilter';
+import { buildOpenTypeFeatureSettings, resolvePreviewWeight } from '../utils/fontFilter';
 import { ensureAdobeKitStylesheet, ensureGoogleFontLoaded } from '../utils/fontLoader';
 
 interface CompareViewProps {
@@ -139,7 +139,8 @@ export const CompareView: React.FC<CompareViewProps> = ({
           }`}
         >
           {pinnedFonts.map((font) => {
-            const currentWeight = weightOverrides[font.id] ?? font.styles[0]?.weight ?? 400;
+            const currentWeight =
+              weightOverrides[font.id] ?? resolvePreviewWeight(font, preview.fontWeight ?? 400);
             return (
               <div
                 key={font.id}

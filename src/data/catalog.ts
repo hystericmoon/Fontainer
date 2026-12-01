@@ -77,6 +77,7 @@ export const INITIAL_SMART_LISTS: SmartList[] = [
 export const DEFAULT_PREVIEW_SETTINGS: PreviewSettings = {
   text: 'Sphinx of black quartz, judge my vow — 0123456789',
   fontSize: 34,
+  fontWeight: 400,
   lineHeight: 1.25,
   letterSpacing: 0,
   textCase: 'none',

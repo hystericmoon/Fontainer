@@ -252,7 +252,7 @@ fn load_manifest(path: &Path) -> ActivatorManifest {
 }
 
 fn save_manifest(path: &Path, manifest: &ActivatorManifest) -> Result<(), String> {
-    let serialized = serde_json::to_string_pretty(manifest)
+    let serialized = serde_json::to_string(manifest)
         .map_err(|e| format!("Failed to serialize font manifest: {e}"))?;
     let tmp_path = path.with_extension("json.tmp");
     fs::write(&tmp_path, serialized)
@@ -616,60 +616,160 @@ fn is_safe_google_font_asset_url(url: &str) -> bool {
         && (lower.ends_with(".ttf") || lower.ends_with(".otf"))
 }
 
-fn install_files_into_os(
+/// Registers cached font files directly in-place on macOS (avoiding ~/Library/Fonts
+/// floods and `fontd` CPU spikes) or copies them into the per-user Fonts folder on Windows/Linux.
+fn register_cached_paths_in_os(
     fonts_dir: &Path,
+    cache_dir: &Path,
     safe_font_id: &str,
     display_name: &str,
-    source_files: &[(String, Vec<u8>)],
+    file_names: &[String],
+    broadcast: bool,
 ) -> Result<Vec<InstalledFontFile>, String> {
+    #[cfg(not(target_os = "macos"))]
     fs::create_dir_all(fonts_dir)
         .map_err(|e| format!("Could not create OS Fonts directory {}: {e}", fonts_dir.display()))?;
 
     let mut installed = Vec::new();
-    for (suffix_and_ext, bytes) in source_files {
-        let file_name = format!("Fontainer_{safe_font_id}_{suffix_and_ext}");
-        let dest_path = fonts_dir.join(&file_name);
-        fs::write(&dest_path, bytes)
-            .map_err(|e| format!("Failed to write font to {}: {e}", dest_path.display()))?;
+    for cache_name in file_names {
+        let cache_path = cache_dir.join(cache_name);
+        if !cache_path.is_file() {
+            continue;
+        }
+        #[cfg(target_os = "macos")]
+        {
+            let _ = fonts_dir;
+            let _ = safe_font_id;
+            let registry_name = platform_os::register_font(&cache_path, display_name)?;
+            installed.push(InstalledFontFile {
+                file_name: cache_name.clone(),
+                installed_path: cache_path.to_string_lossy().to_string(),
+                registry_name,
+                external_in_place: true,
+            });
+        }
+        #[cfg(not(target_os = "macos"))]
+        {
+            let file_name = format!("Fontainer_{safe_font_id}_{cache_name}");
+            let dest_path = fonts_dir.join(&file_name);
+            fs::copy(&cache_path, &dest_path)
+                .map_err(|e| format!("Failed to copy font to {}: {e}", dest_path.display()))?;
 
-        let registry_name = platform_os::register_font(&dest_path, display_name)?;
-        installed.push(InstalledFontFile {
-            file_name,
-            installed_path: dest_path.to_string_lossy().to_string(),
-            registry_name,
-            external_in_place: false,
-        });
+            let registry_name = platform_os::register_font(&dest_path, display_name)?;
+            installed.push(InstalledFontFile {
+                file_name,
+                installed_path: dest_path.to_string_lossy().to_string(),
+                registry_name,
+                external_in_place: false,
+            });
+        }
     }
 
-    platform_os::broadcast_font_change();
+    if broadcast && !installed.is_empty() {
+        platform_os::broadcast_font_change();
+    }
     Ok(installed)
 }
 
-fn list_cached_font_files(cache_dir: &Path) -> Vec<(String, Vec<u8>)> {
-    let mut files = Vec::new();
+fn list_cached_font_names(cache_dir: &Path) -> Vec<String> {
+    let mut names = Vec::new();
     let Ok(entries) = fs::read_dir(cache_dir) else {
-        return files;
+        return names;
     };
     for entry in entries.flatten() {
         let path = entry.path();
         if !path.is_file() {
             continue;
         }
+        let Ok(meta) = entry.metadata() else {
+            continue;
+        };
+        if meta.len() == 0 {
+            continue;
+        }
         let Some(name) = path.file_name().and_then(|n| n.to_str()) else {
             continue;
         };
         let lower = name.to_ascii_lowercase();
-        if !(lower.ends_with(".ttf") || lower.ends_with(".otf")) {
-            continue;
-        }
-        if let Ok(bytes) = fs::read(&path) {
-            if !bytes.is_empty() {
-                files.push((name.to_string(), bytes));
-            }
+        if lower.ends_with(".ttf") || lower.ends_with(".otf") {
+            names.push(name.to_string());
         }
     }
-    files.sort_by(|a, b| a.0.cmp(&b.0));
-    files
+    names.sort();
+    names
+}
+
+/// Extracts only desktop `.otf` (preferred) or `.ttf` font files from a Fontshare zip package,
+/// skipping `WEB/` font duplicates and avoiding decompressing `.ttf` entries when `.otf` exists.
+fn extract_fontshare_desktop_files(zip_bytes: &[u8]) -> Result<Vec<(String, Vec<u8>)>, String> {
+    let mut archive = zip::ZipArchive::new(Cursor::new(zip_bytes))
+        .map_err(|e| format!("Invalid Fontshare zip package: {e}"))?;
+
+    let mut otf_indices: Vec<(usize, String)> = Vec::new();
+    let mut ttf_indices: Vec<(usize, String)> = Vec::new();
+    let mut seen_otf = HashSet::new();
+    let mut seen_ttf = HashSet::new();
+
+    for i in 0..archive.len() {
+        let Ok(entry) = archive.by_index(i) else {
+            continue;
+        };
+        if entry.is_dir() {
+            continue;
+        }
+        let raw_name = entry.name().to_string();
+        let lower = raw_name.to_ascii_lowercase();
+        if raw_name.contains("__MACOSX")
+            || raw_name.contains("/.")
+            || lower.contains("/web/")
+            || lower.contains("\\web\\")
+        {
+            continue;
+        }
+        let ext = if lower.ends_with(".otf") {
+            "otf"
+        } else if lower.ends_with(".ttf") {
+            "ttf"
+        } else {
+            continue;
+        };
+        let Some(file_name) = Path::new(&raw_name).file_name().and_then(|n| n.to_str()) else {
+            continue;
+        };
+        let clean_name = sanitize_segment(
+            Path::new(file_name)
+                .file_stem()
+                .and_then(|s| s.to_str())
+                .unwrap_or("font"),
+        );
+        let cache_name = format!("{clean_name}.{ext}");
+        if ext == "otf" {
+            if seen_otf.insert(cache_name.to_ascii_lowercase()) {
+                otf_indices.push((i, cache_name));
+            }
+        } else if seen_ttf.insert(cache_name.to_ascii_lowercase()) {
+            ttf_indices.push((i, cache_name));
+        }
+    }
+
+    let chosen = if !otf_indices.is_empty() {
+        otf_indices
+    } else {
+        ttf_indices
+    };
+
+    let mut out = Vec::with_capacity(chosen.len());
+    for (idx, cache_name) in chosen {
+        let Ok(mut entry) = archive.by_index(idx) else {
+            continue;
+        };
+        let mut buf = Vec::new();
+        if entry.read_to_end(&mut buf).is_ok() && buf.len() >= 256 {
+            out.push((cache_name, buf));
+        }
+    }
+    out.sort_by(|a, b| a.0.cmp(&b.0));
+    Ok(out)
 }
 
 // ============================================================================
@@ -696,6 +796,48 @@ pub fn get_os_font_status(
         }
         all_exist
     });
+
+    // One-time macOS migration: move legacy ~/Library/Fonts/Fontainer_* copies to in-place
+    // font-cache registration so ~/Library/Fonts stays clean and `fontd` never spikes CPU.
+    #[cfg(target_os = "macos")]
+    {
+        if let Ok(data_dir) = app.path().app_data_dir() {
+            let cache_root = data_dir.join("font-cache");
+            for entry in manifest.entries.values_mut() {
+                let safe_id = sanitize_segment(&entry.font_id);
+                let prefix = format!("Fontainer_{safe_id}_");
+                let entry_cache_dir = cache_root.join(&safe_id);
+                for file in &mut entry.files {
+                    if file.external_in_place {
+                        continue;
+                    }
+                    let old_path = PathBuf::from(&file.installed_path);
+                    if !old_path.starts_with(&fonts_dir) {
+                        continue;
+                    }
+                    let cache_name = file
+                        .file_name
+                        .strip_prefix(&prefix)
+                        .unwrap_or(&file.file_name)
+                        .to_string();
+                    let cache_path = entry_cache_dir.join(&cache_name);
+                    if !cache_path.is_file() {
+                        continue;
+                    }
+                    if let Ok(reg_name) = platform_os::register_font(&cache_path, &entry.display_name) {
+                        platform_os::unregister_font(&old_path, file.registry_name.as_deref());
+                        let _ = fs::remove_file(&old_path);
+                        file.file_name = cache_name;
+                        file.installed_path = cache_path.to_string_lossy().to_string();
+                        file.registry_name = reg_name;
+                        file.external_in_place = true;
+                        changed = true;
+                    }
+                }
+            }
+        }
+    }
+
     if changed {
         let _ = save_manifest(&manifest_path, &manifest);
     }
@@ -793,9 +935,9 @@ pub async fn activate_google_font(
     }
 
     // Check offline cache first
-    let mut font_files = list_cached_font_files(&cache_dir);
+    let mut cached_names = list_cached_font_names(&cache_dir);
 
-    if font_files.is_empty() {
+    if cached_names.is_empty() {
         let client = reqwest::Client::builder()
             .user_agent("Fontainer/1.0")
             .timeout(std::time::Duration::from_secs(20))
@@ -865,18 +1007,26 @@ pub async fn activate_google_font(
             };
             let style_tag = if face.italic { "italic" } else { "normal" };
             let cache_name = format!("w{}_{}_{}.{}", face.weight, style_tag, idx, ext);
-            let _ = fs::write(cache_dir.join(&cache_name), &bytes);
-            font_files.push((cache_name, bytes));
+            fs::write(cache_dir.join(&cache_name), &bytes)
+                .map_err(|e| format!("Failed writing cached font {}: {e}", cache_name))?;
+            cached_names.push(cache_name);
         }
 
-        if font_files.is_empty() {
+        if cached_names.is_empty() {
             return Err(format!("Failed to download any valid font binaries for \"{}\".", family_name));
         }
     }
 
-    // Install into OS Fonts dir + persist manifest under lock
+    // Register in-place from cache on macOS (or copy to OS Fonts dir on Windows/Linux) + persist manifest
     let _guard = state.lock.lock().map_err(|_| "Activator lock poisoned".to_string())?;
-    let installed = install_files_into_os(&fonts_dir, &safe_id, &family_name, &font_files)?;
+    let installed = register_cached_paths_in_os(
+        &fonts_dir,
+        &cache_dir,
+        &safe_id,
+        &family_name,
+        &cached_names,
+        true,
+    )?;
     let mut manifest = load_manifest(&manifest_path);
     manifest.version = 1;
     manifest.entries.insert(
@@ -942,10 +1092,17 @@ pub fn activate_font_binary(
     let cache_dir = resolve_font_cache_dir(&app, &safe_id)?;
 
     let _guard = state.lock.lock().map_err(|_| "Activator lock poisoned".to_string())?;
-    let _ = fs::write(cache_dir.join(&cache_name), &bytes);
+    fs::write(cache_dir.join(&cache_name), &bytes)
+        .map_err(|e| format!("Failed caching font {}: {e}", cache_name))?;
 
-    let files = vec![(cache_name, bytes)];
-    let installed = install_files_into_os(&fonts_dir, &safe_id, &display_name, &files)?;
+    let installed = register_cached_paths_in_os(
+        &fonts_dir,
+        &cache_dir,
+        &safe_id,
+        &display_name,
+        &[cache_name],
+        true,
+    )?;
 
     let mut manifest = load_manifest(&manifest_path);
     manifest.version = 1;
@@ -1003,8 +1160,8 @@ pub fn activate_cached_font(
         }
     }
 
-    let cached_files = list_cached_font_files(&cache_dir);
-    if cached_files.is_empty() {
+    let cached_names = list_cached_font_names(&cache_dir);
+    if cached_names.is_empty() {
         return Ok(ActivationResult {
             font_id,
             installed: false,
@@ -1014,7 +1171,14 @@ pub fn activate_cached_font(
         });
     }
 
-    let installed = install_files_into_os(&fonts_dir, &safe_id, &display_name, &cached_files)?;
+    let installed = register_cached_paths_in_os(
+        &fonts_dir,
+        &cache_dir,
+        &safe_id,
+        &display_name,
+        &cached_names,
+        true,
+    )?;
     manifest.version = 1;
     manifest.entries.insert(
         font_id.clone(),
@@ -1405,11 +1569,10 @@ pub async fn batch_activate_drive_fonts(
                 return None;
             };
 
-            // 1. Check disk cache first (instant offline activation!)
-            let mut bytes = fs::read(cache_dir.join(&cache_name)).ok().filter(|b| b.len() >= 128);
+            let mut has_cached = cache_dir.join(&cache_name).is_file();
 
             // 2. Download directly from Google Drive API v3 if not cached
-            if bytes.is_none() {
+            if !has_cached {
                 if token_clone.trim().is_empty() {
                     auth_flag.store(true, Ordering::Relaxed);
                     return None;
@@ -1431,9 +1594,8 @@ pub async fn batch_activate_drive_fonts(
                     Ok(resp) if resp.status().is_success() => {
                         if let Ok(downloaded) = resp.bytes().await {
                             let vec = downloaded.to_vec();
-                            if vec.len() >= 128 {
-                                let _ = fs::write(cache_dir.join(&cache_name), &vec);
-                                bytes = Some(vec);
+                            if vec.len() >= 128 && fs::write(cache_dir.join(&cache_name), &vec).is_ok() {
+                                has_cached = true;
                             }
                         }
                     }
@@ -1441,7 +1603,7 @@ pub async fn batch_activate_drive_fonts(
                 }
             }
 
-            let Some(font_bytes) = bytes else {
+            if !has_cached {
                 let done = done_counter.fetch_add(1, Ordering::Relaxed) + 1;
                 let _ = app_clone.emit(
                     "font-sync-progress",
@@ -1453,15 +1615,18 @@ pub async fn batch_activate_drive_fonts(
                     },
                 );
                 return None;
-            };
-
-            // 3. Write to OS Fonts dir & register (without broadcasting WM_FONTCHANGE per file!)
-            let installed_file_name = format!("Fontainer_{safe_id}_{cache_name}");
-            let dest_path = fonts_dir_clone.join(&installed_file_name);
-            if fs::write(&dest_path, &font_bytes).is_err() {
-                return None;
             }
-            let reg_name = platform_os::register_font(&dest_path, &item.display_name).ok().flatten();
+
+            // 3. Register in-place from cache on macOS (or copy to OS Fonts dir on Windows/Linux)
+            let installed = register_cached_paths_in_os(
+                &fonts_dir_clone,
+                &cache_dir,
+                &safe_id,
+                &item.display_name,
+                std::slice::from_ref(&cache_name),
+                false,
+            )
+            .ok()?;
 
             let done = done_counter.fetch_add(1, Ordering::Relaxed) + 1;
             let _ = app_clone.emit(
@@ -1474,17 +1639,16 @@ pub async fn batch_activate_drive_fonts(
                 },
             );
 
+            if installed.is_empty() {
+                return None;
+            }
+
             Some(ManifestFontEntry {
                 font_id: item.font_id,
                 display_name: item.display_name,
                 source: "gdrive".to_string(),
                 temporary: false,
-                files: vec![InstalledFontFile {
-                    file_name: installed_file_name,
-                    installed_path: dest_path.to_string_lossy().to_string(),
-                    registry_name: reg_name,
-                    external_in_place: false,
-                }],
+                files: installed,
             })
         }));
     }
@@ -1974,16 +2138,61 @@ pub fn activate_local_drive_folder_zero_copy(
     })
 }
 
-/// Downloads & extracts official Fontshare desktop .otf/.ttf files from Fontshare's official zip,
-/// caches them locally, and activates them in macOS ~/Library/Fonts or Windows Fonts.
-#[tauri::command]
-pub async fn activate_fontshare_font(
-    app: AppHandle,
-    state: tauri::State<'_, FontActivatorState>,
-    font_id: String,
-    slug: String,
-    family_name: String,
-) -> Result<ActivationResult, String> {
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct FontshareBatchFontItem {
+    pub font_id: String,
+    pub slug: String,
+    pub family_name: String,
+}
+
+async fn download_and_cache_fontshare_zip(
+    client: &reqwest::Client,
+    clean_slug: &str,
+    family_name: &str,
+    cache_dir: &Path,
+) -> Result<Vec<String>, String> {
+    let download_url = format!("https://api.fontshare.com/v2/fonts/download/{clean_slug}");
+    let resp = client
+        .get(&download_url)
+        .send()
+        .await
+        .map_err(|e| format!("Unable to reach Fontshare for \"{family_name}\": {e}"))?;
+    if !resp.status().is_success() {
+        return Err(format!(
+            "Fontshare returned HTTP {} for \"{}\"",
+            resp.status(),
+            family_name
+        ));
+    }
+
+    let zip_bytes = resp
+        .bytes()
+        .await
+        .map_err(|e| format!("Failed reading Fontshare zip for \"{family_name}\": {e}"))?
+        .to_vec();
+
+    // Decompress zip on blocking pool so Tokio async workers stay responsive
+    let extracted = tokio::task::spawn_blocking(move || extract_fontshare_desktop_files(&zip_bytes))
+        .await
+        .map_err(|e| format!("Zip extraction task failed for \"{family_name}\": {e}"))??;
+
+    let mut cached_names = Vec::with_capacity(extracted.len());
+    for (name, bytes) in extracted {
+        fs::write(cache_dir.join(&name), &bytes)
+            .map_err(|e| format!("Failed caching Fontshare file {name}: {e}"))?;
+        cached_names.push(name);
+    }
+
+    if cached_names.is_empty() {
+        return Err(format!(
+            "No .otf or .ttf desktop files found inside Fontshare package for \"{family_name}\"."
+        ));
+    }
+    Ok(cached_names)
+}
+
+fn sanitize_fontshare_slug(slug: &str) -> Result<String, String> {
     let clean_slug: String = slug
         .trim()
         .to_ascii_lowercase()
@@ -1993,7 +2202,20 @@ pub async fn activate_fontshare_font(
     if clean_slug.is_empty() {
         return Err("Invalid Fontshare font slug".to_string());
     }
+    Ok(clean_slug)
+}
 
+/// Downloads & extracts official Fontshare desktop .otf/.ttf files from Fontshare's official zip,
+/// caches them locally, and activates them in-place on macOS (or Windows/Linux Fonts folder).
+#[tauri::command]
+pub async fn activate_fontshare_font(
+    app: AppHandle,
+    state: tauri::State<'_, FontActivatorState>,
+    font_id: String,
+    slug: String,
+    family_name: String,
+) -> Result<ActivationResult, String> {
+    let clean_slug = sanitize_fontshare_slug(&slug)?;
     let safe_id = sanitize_segment(&font_id);
     let fonts_dir = resolve_os_fonts_dir()?;
     let manifest_path = resolve_manifest_path(&app)?;
@@ -2018,93 +2240,26 @@ pub async fn activate_fontshare_font(
         }
     }
 
-    let mut font_files = list_cached_font_files(&cache_dir);
-
-    if font_files.is_empty() {
+    let mut cached_names = list_cached_font_names(&cache_dir);
+    if cached_names.is_empty() {
         let client = reqwest::Client::builder()
             .user_agent("Fontainer/1.0")
             .timeout(std::time::Duration::from_secs(30))
             .build()
             .map_err(|e| format!("Failed to initialize HTTP client: {e}"))?;
-
-        let download_url = format!("https://api.fontshare.com/v2/fonts/download/{clean_slug}");
-        let resp = client
-            .get(&download_url)
-            .send()
-            .await
-            .map_err(|e| format!("Unable to reach Fontshare for \"{family_name}\": {e}"))?;
-        if !resp.status().is_success() {
-            return Err(format!(
-                "Fontshare returned HTTP {} for \"{}\"",
-                resp.status(),
-                family_name
-            ));
-        }
-
-        let zip_bytes = resp
-            .bytes()
-            .await
-            .map_err(|e| format!("Failed reading Fontshare zip for \"{family_name}\": {e}"))?;
-
-        let mut archive = zip::ZipArchive::new(Cursor::new(zip_bytes))
-            .map_err(|e| format!("Invalid Fontshare zip package: {e}"))?;
-
-        let mut otf_files = Vec::new();
-        let mut ttf_files = Vec::new();
-
-        for i in 0..archive.len() {
-            let Ok(mut entry) = archive.by_index(i) else {
-                continue;
-            };
-            if entry.is_dir() {
-                continue;
-            }
-            let raw_name = entry.name().to_string();
-            if raw_name.contains("__MACOSX") || raw_name.contains("/.") {
-                continue;
-            }
-            let lower = raw_name.to_ascii_lowercase();
-            // Skip variable duplicates if static OTF/TTF files exist, or keep all valid desktop fonts
-            if !(lower.ends_with(".otf") || lower.ends_with(".ttf")) {
-                continue;
-            }
-            let Some(file_name) = Path::new(&raw_name).file_name().and_then(|n| n.to_str()) else {
-                continue;
-            };
-            let clean_name = sanitize_segment(
-                Path::new(file_name)
-                    .file_stem()
-                    .and_then(|s| s.to_str())
-                    .unwrap_or("font"),
-            );
-            let ext = if lower.ends_with(".otf") { "otf" } else { "ttf" };
-            let mut buf = Vec::new();
-            if entry.read_to_end(&mut buf).is_ok() && buf.len() >= 256 {
-                let cache_name = format!("{clean_name}.{ext}");
-                if ext == "otf" {
-                    otf_files.push((cache_name, buf));
-                } else {
-                    ttf_files.push((cache_name, buf));
-                }
-            }
-        }
-
-        // Prefer OTF desktop fonts when Fontshare bundles both OTF and TTF (avoids duplicate weights)
-        let chosen = if !otf_files.is_empty() { otf_files } else { ttf_files };
-        for (name, bytes) in chosen {
-            let _ = fs::write(cache_dir.join(&name), &bytes);
-            font_files.push((name, bytes));
-        }
-
-        if font_files.is_empty() {
-            return Err(format!(
-                "No .otf or .ttf desktop files found inside Fontshare package for \"{family_name}\"."
-            ));
-        }
+        cached_names =
+            download_and_cache_fontshare_zip(&client, &clean_slug, &family_name, &cache_dir).await?;
     }
 
     let _guard = state.lock.lock().map_err(|_| "Activator lock poisoned".to_string())?;
-    let installed = install_files_into_os(&fonts_dir, &safe_id, &family_name, &font_files)?;
+    let installed = register_cached_paths_in_os(
+        &fonts_dir,
+        &cache_dir,
+        &safe_id,
+        &family_name,
+        &cached_names,
+        true,
+    )?;
     let mut manifest = load_manifest(&manifest_path);
     manifest.version = 1;
     manifest.entries.insert(
@@ -2125,6 +2280,180 @@ pub async fn activate_fontshare_font(
         already_active: false,
         file_count: installed.len(),
         fonts_dir: fonts_dir.to_string_lossy().to_string(),
+    })
+}
+
+/// Zero-lag parallel batch activator for Fontshare families:
+/// bounded workers (4), blocking-pool zip extraction, macOS in-place registration,
+/// single manifest commit, and live `font-sync-progress` events.
+#[tauri::command]
+pub async fn batch_activate_fontshare_fonts(
+    app: AppHandle,
+    state: tauri::State<'_, FontActivatorState>,
+    items: Vec<FontshareBatchFontItem>,
+) -> Result<BatchActivationSummary, String> {
+    let total = items.len();
+    if total == 0 {
+        return Ok(BatchActivationSummary {
+            activated: 0,
+            skipped: 0,
+            failed: 0,
+            auth_expired: false,
+            active_font_ids: Vec::new(),
+        });
+    }
+
+    let fonts_dir = resolve_os_fonts_dir()?;
+    let manifest_path = resolve_manifest_path(&app)?;
+    #[cfg(not(target_os = "macos"))]
+    fs::create_dir_all(&fonts_dir).map_err(|e| format!("Failed creating fonts dir: {e}"))?;
+
+    state.cancel_batch.store(false, Ordering::Relaxed);
+    let session_only = state.session_only.load(Ordering::Relaxed);
+    let already_active: HashSet<String> = {
+        let _guard = state.lock.lock().map_err(|_| "Activator lock poisoned".to_string())?;
+        let manifest = load_manifest(&manifest_path);
+        manifest
+            .entries
+            .iter()
+            .filter(|(_, e)| {
+                !e.files.is_empty() && e.files.iter().all(|f| Path::new(&f.installed_path).exists())
+            })
+            .map(|(k, _)| k.clone())
+            .collect()
+    };
+
+    let client = reqwest::Client::builder()
+        .user_agent("Fontainer/1.0")
+        .timeout(std::time::Duration::from_secs(30))
+        .build()
+        .map_err(|e| format!("Failed initializing HTTP client: {e}"))?;
+
+    let semaphore = Arc::new(Semaphore::new(4));
+    let done_counter = Arc::new(AtomicUsize::new(0));
+    let mut handles = Vec::with_capacity(total);
+    let mut skipped_already = 0usize;
+
+    for item in items {
+        if state.cancel_batch.load(Ordering::Relaxed) {
+            break;
+        }
+        if already_active.contains(&item.font_id) {
+            skipped_already += 1;
+            let done = done_counter.fetch_add(1, Ordering::Relaxed) + 1;
+            let _ = app.emit(
+                "font-sync-progress",
+                BatchProgressPayload {
+                    phase: "activate".to_string(),
+                    completed: done,
+                    total,
+                    current_name: item.family_name.clone(),
+                },
+            );
+            continue;
+        }
+
+        let sem = semaphore.clone();
+        let client = client.clone();
+        let app_clone = app.clone();
+        let fonts_dir_clone = fonts_dir.clone();
+        let done_counter = done_counter.clone();
+
+        handles.push(tokio::spawn(async move {
+            let _permit = sem.acquire_owned().await.ok()?;
+            if app_clone
+                .state::<FontActivatorState>()
+                .cancel_batch
+                .load(Ordering::Relaxed)
+            {
+                return None;
+            }
+
+            let clean_slug = sanitize_fontshare_slug(&item.slug).ok()?;
+            let safe_id = sanitize_segment(&item.font_id);
+            let cache_dir = resolve_font_cache_dir(&app_clone, &safe_id).ok()?;
+
+            let mut cached_names = list_cached_font_names(&cache_dir);
+            if cached_names.is_empty() {
+                cached_names = download_and_cache_fontshare_zip(
+                    &client,
+                    &clean_slug,
+                    &item.family_name,
+                    &cache_dir,
+                )
+                .await
+                .ok()?;
+            }
+
+            let installed = register_cached_paths_in_os(
+                &fonts_dir_clone,
+                &cache_dir,
+                &safe_id,
+                &item.family_name,
+                &cached_names,
+                false,
+            )
+            .ok()?;
+
+            let done = done_counter.fetch_add(1, Ordering::Relaxed) + 1;
+            let _ = app_clone.emit(
+                "font-sync-progress",
+                BatchProgressPayload {
+                    phase: "activate".to_string(),
+                    completed: done,
+                    total,
+                    current_name: item.family_name.clone(),
+                },
+            );
+
+            if installed.is_empty() {
+                return None;
+            }
+
+            Some(ManifestFontEntry {
+                font_id: item.font_id,
+                display_name: item.family_name,
+                source: "fontshare".to_string(),
+                temporary: session_only,
+                files: installed,
+            })
+        }));
+    }
+
+    let mut newly_installed = Vec::new();
+    let mut failed = 0usize;
+    for handle in handles {
+        match handle.await {
+            Ok(Some(entry)) => newly_installed.push(entry),
+            _ => failed += 1,
+        }
+    }
+
+    let activated_count = newly_installed.len();
+    let skipped_count = skipped_already.max(total.saturating_sub(activated_count + failed));
+
+    let active_font_ids = {
+        let _guard = state.lock.lock().map_err(|_| "Activator lock poisoned".to_string())?;
+        let mut manifest = load_manifest(&manifest_path);
+        manifest.version = 1;
+        for entry in newly_installed {
+            manifest.entries.insert(entry.font_id.clone(), entry);
+        }
+        if activated_count > 0 {
+            platform_os::broadcast_font_change();
+            save_manifest(&manifest_path, &manifest)?;
+        }
+        let mut ids: Vec<String> = manifest.entries.keys().cloned().collect();
+        ids.sort();
+        ids
+    };
+
+    Ok(BatchActivationSummary {
+        activated: activated_count,
+        skipped: skipped_count,
+        failed,
+        auth_expired: false,
+        active_font_ids,
     })
 }
 
@@ -2161,9 +2490,9 @@ pub async fn activate_url_font(
         }
     }
 
-    let mut font_files = list_cached_font_files(&cache_dir);
+    let mut cached_names = list_cached_font_names(&cache_dir);
 
-    if font_files.is_empty() {
+    if cached_names.is_empty() {
         let valid_urls: Vec<String> = asset_urls
             .into_iter()
             .filter(|u| {
@@ -2207,17 +2536,25 @@ pub async fn activate_url_font(
                 "ttf"
             };
             let cache_name = format!("style_{idx}.{ext}");
-            let _ = fs::write(cache_dir.join(&cache_name), &vec);
-            font_files.push((cache_name, vec));
+            fs::write(cache_dir.join(&cache_name), &vec)
+                .map_err(|e| format!("Failed caching font file {cache_name}: {e}"))?;
+            cached_names.push(cache_name);
         }
 
-        if font_files.is_empty() {
+        if cached_names.is_empty() {
             return Err(format!("Failed to download font files for \"{family_name}\"."));
         }
     }
 
     let _guard = state.lock.lock().map_err(|_| "Activator lock poisoned".to_string())?;
-    let installed = install_files_into_os(&fonts_dir, &safe_id, &family_name, &font_files)?;
+    let installed = register_cached_paths_in_os(
+        &fonts_dir,
+        &cache_dir,
+        &safe_id,
+        &family_name,
+        &cached_names,
+        true,
+    )?;
     let mut manifest = load_manifest(&manifest_path);
     manifest.version = 1;
     manifest.entries.insert(
@@ -2440,5 +2777,130 @@ mod tests {
             url,
             "https://fonts.googleapis.com/css2?family=Playfair+Display:ital,wght@0,400;1,700&display=swap"
         );
+    }
+
+    #[test]
+    fn extracts_fontshare_desktop_otf_and_skips_web_duplicates() {
+        use std::io::Write;
+        let mut buf = Vec::new();
+        {
+            let mut writer = zip::ZipWriter::new(Cursor::new(&mut buf));
+            let opts = zip::write::SimpleFileOptions::default();
+            let payload = vec![0x42u8; 300];
+            writer.start_file("Satoshi/Fonts/OTF/Satoshi-Regular.otf", opts).unwrap();
+            writer.write_all(&payload).unwrap();
+            writer.start_file("Satoshi/Fonts/TTF/Satoshi-Variable.ttf", opts).unwrap();
+            writer.write_all(&payload).unwrap();
+            writer.start_file("Satoshi/Fonts/WEB/fonts/Satoshi-Regular.ttf", opts).unwrap();
+            writer.write_all(&payload).unwrap();
+            writer.start_file("Satoshi/Fonts/WEB/fonts/Satoshi-Regular.woff2", opts).unwrap();
+            writer.write_all(&payload).unwrap();
+            writer.finish().unwrap();
+        }
+        let extracted = extract_fontshare_desktop_files(&buf).unwrap();
+        assert_eq!(extracted.len(), 1);
+        assert_eq!(extracted[0].0, "Satoshi-Regular.otf");
+    }
+
+    #[test]
+    #[ignore]
+    fn live_fontshare_batch_smoke_test() {
+        let rt = tokio::runtime::Builder::new_multi_thread()
+            .enable_all()
+            .build()
+            .unwrap();
+        rt.block_on(async {
+            let slugs = [
+                "satoshi",
+                "clash-display",
+                "general-sans",
+                "cabinet-grotesk",
+                "switzer",
+                "ranade",
+                "zodiak",
+                "alpino",
+                "bespoke-sans",
+                "erode",
+            ];
+            let temp_root = std::env::temp_dir().join(format!("fontainer_fs_test_{}", std::process::id()));
+            let _ = fs::remove_dir_all(&temp_root);
+            fs::create_dir_all(&temp_root).unwrap();
+
+            let before_fonts_dir_count = resolve_os_fonts_dir()
+                .ok()
+                .and_then(|d| fs::read_dir(d).ok())
+                .map(|it| it.count())
+                .unwrap_or(0);
+
+            let client = reqwest::Client::builder()
+                .user_agent("Fontainer/1.0")
+                .timeout(std::time::Duration::from_secs(30))
+                .build()
+                .unwrap();
+            let sem = Arc::new(Semaphore::new(4));
+            let started = std::time::Instant::now();
+            let mut handles = Vec::new();
+
+            for slug in slugs {
+                let sem = sem.clone();
+                let client = client.clone();
+                let family_cache = temp_root.join(format!("fs-{slug}"));
+                fs::create_dir_all(&family_cache).unwrap();
+                handles.push(tokio::spawn(async move {
+                    let _permit = sem.acquire_owned().await.unwrap();
+                    let names = download_and_cache_fontshare_zip(&client, slug, slug, &family_cache)
+                        .await
+                        .unwrap();
+                    let fonts_dir = resolve_os_fonts_dir().unwrap();
+                    let installed = register_cached_paths_in_os(
+                        &fonts_dir,
+                        &family_cache,
+                        &format!("fs-{slug}"),
+                        slug,
+                        &names,
+                        false,
+                    )
+                    .unwrap();
+                    (slug, installed)
+                }));
+            }
+
+            let mut total_files = 0usize;
+            let mut all_installed = Vec::new();
+            for h in handles {
+                let (slug, installed) = h.await.unwrap();
+                assert!(!installed.is_empty(), "No files installed for {slug}");
+                for f in &installed {
+                    assert!(f.external_in_place, "Expected in-place macOS registration for {slug}");
+                }
+                total_files += installed.len();
+                all_installed.extend(installed);
+            }
+            let elapsed = started.elapsed();
+
+            let after_fonts_dir_count = resolve_os_fonts_dir()
+                .ok()
+                .and_then(|d| fs::read_dir(d).ok())
+                .map(|it| it.count())
+                .unwrap_or(0);
+            assert_eq!(
+                before_fonts_dir_count, after_fonts_dir_count,
+                "~/Library/Fonts file count must not change!"
+            );
+
+            // Clean up CoreText registrations & temp directory
+            for f in &all_installed {
+                platform_os::unregister_font(Path::new(&f.installed_path), f.registry_name.as_deref());
+            }
+            let _ = fs::remove_dir_all(&temp_root);
+
+            println!(
+                "Live Fontshare smoke test OK: {} families ({} font files) downloaded, extracted, registered in-place & unregistered in {:.2?} (~/Library/Fonts untouched: {} files)",
+                slugs.len(),
+                total_files,
+                elapsed,
+                after_fonts_dir_count
+            );
+        });
     }
 }
