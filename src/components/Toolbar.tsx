@@ -131,11 +131,11 @@ export const Toolbar: React.FC<ToolbarProps> = ({
   ];
 
   return (
-    <header className="shrink-0 bg-[#FFFFFF] dark:bg-[#262626] border-b border-[var(--color-border)] select-none">
+    <header className="@container shrink-0 bg-[#FFFFFF] dark:bg-[#262626] border-b border-[var(--color-border)] select-none">
       {/* Row 1: Unified Astryx + macOS Window Toolbar */}
-      <div className="h-12 px-3 flex items-center justify-between gap-2.5 xl:gap-4 border-b border-[var(--color-border)]">
+      <div className="min-h-12 @3xl:h-12 px-2.5 @xl:px-3 py-1.5 @3xl:py-0 flex flex-wrap @3xl:flex-nowrap items-center justify-between gap-2 @2xl:gap-3 border-b border-[var(--color-border)]">
         {/* Left Navigation & Current Title */}
-        <div className="flex items-center gap-1.5 xl:gap-2 min-w-0 shrink-0">
+        <div className="flex items-center gap-1.5 min-w-0 shrink-0">
           <button
             type="button"
             onClick={onToggleSidebar}
@@ -170,17 +170,17 @@ export const Toolbar: React.FC<ToolbarProps> = ({
           </div>
 
           <div className="flex items-baseline gap-2 min-w-0 pl-0.5">
-            <h1 className="text-[14px] font-semibold text-[var(--color-text-primary)] truncate max-w-[130px] xl:max-w-[200px]">
+            <h1 className="text-[14px] font-semibold text-[var(--color-text-primary)] truncate max-w-[120px] @2xl:max-w-[200px]">
               {title}
             </h1>
-            <span className="hidden xl:inline text-[12px] font-code tabular-nums text-[var(--color-text-secondary)] whitespace-nowrap shrink-0">
+            <span className="hidden @3xl:inline text-[12px] font-code tabular-nums text-[var(--color-text-secondary)] whitespace-nowrap shrink-0">
               {resultCount} {resultUnit ?? (resultCount === 1 ? 'family' : 'families')}
             </span>
           </div>
         </div>
 
         {/* Center Search Input */}
-        <div className="relative flex-1 max-w-[290px] min-w-[140px]">
+        <div className="relative flex-1 max-w-[290px] min-w-[110px]">
           <Search
             aria-hidden="true"
             className="w-3.5 h-3.5 text-neutral-400 absolute left-2.5 top-1/2 -translate-y-1/2 pointer-events-none"
@@ -207,7 +207,7 @@ export const Toolbar: React.FC<ToolbarProps> = ({
         </div>
 
         {/* Right Controls: Astryx SegmentedControl + Actions */}
-        <div className="flex items-center gap-1 xl:gap-1.5 shrink-0">
+        <div className="flex items-center flex-wrap @3xl:flex-nowrap gap-1 @xl:gap-1.5 shrink-0 max-w-full">
           <SegmentedControl
             label="Font View Mode"
             size="sm"
@@ -238,7 +238,7 @@ export const Toolbar: React.FC<ToolbarProps> = ({
             }`}
           >
             <Filter className="w-3.5 h-3.5" />
-            <span className="hidden xl:inline">Filter</span>
+            <span className="hidden @4xl:inline">Filter</span>
             {activeFilterCount > 0 && (
               <span className="font-code tabular-nums text-[11px]">({activeFilterCount})</span>
             )}
@@ -252,7 +252,7 @@ export const Toolbar: React.FC<ToolbarProps> = ({
             className="h-7 px-2 flex items-center gap-1.5 rounded-lg text-[12px] font-medium text-neutral-600 dark:text-neutral-400 hover:bg-black/[0.06] dark:hover:bg-white/[0.08] hover:text-neutral-900 dark:hover:text-neutral-100 transition-colors cursor-pointer whitespace-nowrap shrink-0"
           >
             <Cloud className="w-3.5 h-3.5" />
-            <span className="hidden xl:inline">Sources</span>
+            <span className="hidden @4xl:inline">Sources</span>
           </button>
 
           <Button
@@ -265,7 +265,7 @@ export const Toolbar: React.FC<ToolbarProps> = ({
             Import
           </Button>
 
-          <div className="w-px h-4 bg-[var(--color-border)] mx-0.5" aria-hidden="true" />
+          <div className="hidden @3xl:block w-px h-4 bg-[var(--color-border)] mx-0.5" aria-hidden="true" />
 
           {showInstallButton && onOpenInstall && (
             <button
@@ -322,9 +322,9 @@ export const Toolbar: React.FC<ToolbarProps> = ({
       </div>
 
       {/* Row 2: Live Preview Specimen Controls */}
-      <div className="h-10 px-3 flex items-center justify-between gap-3 bg-[#F7F7F7] dark:bg-[#1E1E1E]">
+      <div className="min-h-10 @3xl:h-10 px-2.5 @xl:px-3 py-1.5 @3xl:py-0 flex flex-wrap @3xl:flex-nowrap items-center justify-between gap-2 @2xl:gap-3 bg-[#F7F7F7] dark:bg-[#1E1E1E]">
         {/* Live Preview Text Input + Presets */}
-        <div className="relative flex items-center flex-1 min-w-[180px] max-w-[460px] gap-1.5">
+        <div className="relative flex items-center flex-1 min-w-[150px] max-w-[460px] gap-1.5">
           <Type aria-hidden="true" className="w-3.5 h-3.5 text-neutral-400 shrink-0" />
           <input
             type="text"
@@ -377,7 +377,7 @@ export const Toolbar: React.FC<ToolbarProps> = ({
         </div>
 
         {/* Font Size & Weight Sliders + Case + Alignment + Sort */}
-        <div className="flex items-center gap-3 shrink-0">
+        <div className="flex items-center flex-wrap @3xl:flex-nowrap gap-2 @2xl:gap-3 shrink-0 max-w-full">
           {/* Font Size Slider */}
           <div className="flex items-center gap-2">
             <label
@@ -421,7 +421,7 @@ export const Toolbar: React.FC<ToolbarProps> = ({
             />
           </div>
 
-          <div className="w-px h-4 bg-[var(--color-border)]" aria-hidden="true" />
+          <div className="hidden @3xl:block w-px h-4 bg-[var(--color-border)]" aria-hidden="true" />
 
           {/* Text Case Segmented */}
           <div className="flex items-center gap-0.5" role="group" aria-label="Text Case">
@@ -445,7 +445,7 @@ export const Toolbar: React.FC<ToolbarProps> = ({
           </div>
 
           {/* Alignment Segmented */}
-          <div className="hidden lg:flex items-center gap-0.5" role="group" aria-label="Text Alignment">
+          <div className="hidden @2xl:flex items-center gap-0.5" role="group" aria-label="Text Alignment">
             {alignModes.map((a) => (
               <button
                 key={a.id}
@@ -465,10 +465,10 @@ export const Toolbar: React.FC<ToolbarProps> = ({
             ))}
           </div>
 
-          <div className="w-px h-4 bg-[var(--color-border)]" aria-hidden="true" />
+          <div className="hidden @3xl:block w-px h-4 bg-[var(--color-border)]" aria-hidden="true" />
 
           {/* Specimen Layout Mode (Line / Editorial / UI Card / Poster) */}
-          <label className="hidden xl:flex items-center text-[11px] text-neutral-500 dark:text-neutral-400">
+          <label className="hidden @3xl:flex items-center text-[11px] text-neutral-500 dark:text-neutral-400">
             <span className="sr-only">Specimen layout mode</span>
             <select
               aria-label="Specimen layout mode"
@@ -485,7 +485,7 @@ export const Toolbar: React.FC<ToolbarProps> = ({
             </select>
           </label>
 
-          <div className="w-px h-4 bg-[var(--color-border)]" aria-hidden="true" />
+          <div className="hidden @3xl:block w-px h-4 bg-[var(--color-border)]" aria-hidden="true" />
 
           {/* Sort Select */}
           <label className="flex items-center gap-1.5 text-[11px] text-neutral-500 dark:text-neutral-400">

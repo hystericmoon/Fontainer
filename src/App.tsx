@@ -577,7 +577,7 @@ export default function App() {
         )}
 
         {/* Center Workspace Column */}
-        <div className="flex-1 min-w-0 h-full flex flex-col">
+        <div className="flex-1 min-w-0 h-full flex flex-col overflow-hidden">
           {/* Offline Banner (only shown when network disconnects) */}
           {!isOnline && (
             <div

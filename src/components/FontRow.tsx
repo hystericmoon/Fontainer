@@ -140,7 +140,7 @@ const FontRowComponent: React.FC<FontRowProps> = ({
         e.dataTransfer.effectAllowed = 'copy';
       }}
       data-testid={`font-row-${font.id}`}
-      className={`font-row-cv group border-b border-[var(--color-border)] transition-colors ${
+      className={`font-row-cv @container group border-b border-[var(--color-border)] transition-colors ${
         selected
           ? 'bg-black/[0.04] dark:bg-white/[0.06]'
           : 'hover:bg-black/[0.02] dark:hover:bg-white/[0.03]'
@@ -148,8 +148,8 @@ const FontRowComponent: React.FC<FontRowProps> = ({
       style={preview.backgroundColor ? { backgroundColor: preview.backgroundColor } : undefined}
     >
       {/* Row Header Bar */}
-      <div className="px-4 pt-3 pb-1 flex items-center justify-between gap-3">
-        <div className="flex items-center gap-2.5 min-w-0 flex-1">
+      <div className="px-3 @sm:px-4 pt-3 pb-1 flex items-center justify-between gap-2">
+        <div className="flex items-center gap-2 @sm:gap-2.5 min-w-0 flex-1 overflow-hidden">
           {/* Batch Checkbox */}
           <input
             type="checkbox"
@@ -178,7 +178,7 @@ const FontRowComponent: React.FC<FontRowProps> = ({
             onClick={() => onToggleExpand(font.id)}
             aria-expanded={expanded}
             aria-label={expanded ? `Collapse ${font.name} styles` : `Expand ${font.name} styles`}
-            className="flex items-center gap-1 text-left shrink-0 max-w-[200px] cursor-pointer group/name"
+            className="flex items-center gap-1 text-left min-w-0 shrink max-w-[200px] cursor-pointer group/name"
           >
             <span className="shrink-0 text-neutral-400 group-hover/name:text-neutral-700 dark:group-hover/name:text-neutral-200">
               {expanded ? (
@@ -193,7 +193,7 @@ const FontRowComponent: React.FC<FontRowProps> = ({
           </button>
 
           {/* Clean Unboxed Metadata */}
-          <div className="hidden sm:flex items-center gap-1.5 text-[11px] text-neutral-500 dark:text-neutral-400 min-w-0 flex-1 overflow-hidden whitespace-nowrap">
+          <div className="hidden @md:flex items-center gap-1.5 text-[11px] text-neutral-500 dark:text-neutral-400 min-w-0 flex-1 overflow-hidden whitespace-nowrap">
             <span className="font-code tabular-nums shrink-0">
               {activeStylesCount}/{font.styles.length} styles
             </span>
@@ -207,7 +207,13 @@ const FontRowComponent: React.FC<FontRowProps> = ({
         </div>
 
         {/* Right Quick Actions */}
-        <div className="flex items-center gap-1 shrink-0 relative">
+        <div
+          className={`items-center gap-0.5 @sm:gap-1 shrink-0 relative ${
+            font.starred || inCompare || listMenuOpen
+              ? 'flex'
+              : 'hidden group-hover:flex group-focus-within:flex @sm:flex'
+          }`}
+        >
           <button
             type="button"
             onClick={() => onToggleStar(font.id)}
