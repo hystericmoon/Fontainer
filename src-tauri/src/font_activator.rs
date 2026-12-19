@@ -782,6 +782,27 @@ fn list_cached_font_names(cache_dir: &Path) -> Vec<String> {
 }
 
 const FORMAT_POLICY_MARKER: &str = ".format_policy_v2";
+const GOOGLE_STYLE_CACHE_MARKER: &str = ".google_styles_v1";
+
+/// Returns true when a cached Google Fonts folder appears stale (e.g. only 1 static Regular
+/// file cached before v1.3.5 expanded variable weights, while more styles are now requested).
+fn should_refresh_google_cache(
+    cache_dir: &Path,
+    cached_names: &[String],
+    requested_styles: &[GoogleFontStyleInput],
+) -> bool {
+    if cached_names.is_empty() {
+        return true;
+    }
+    if cache_dir.join(GOOGLE_STYLE_CACHE_MARKER).exists() {
+        return false;
+    }
+    let mut unique_keys = HashSet::new();
+    for s in requested_styles {
+        unique_keys.insert((s.weight.clamp(100, 900), s.italic));
+    }
+    unique_keys.len() > cached_names.len()
+}
 
 /// Returns true when a font filename or path represents a Variable Font asset.
 fn is_variable_font_path(path_or_name: &str) -> bool {
@@ -1133,7 +1154,12 @@ pub async fn activate_google_font(
     let manifest_path = resolve_manifest_path(&app)?;
     let cache_dir = resolve_font_cache_dir(&app, &safe_id)?;
 
-    // Fast path: already active and on disk
+    // Check offline cache first and detect stale pre-v1.3.5 single-file variable Google caches
+    let mut cached_names = list_cached_font_names(&cache_dir);
+    let needs_cache_refresh = should_refresh_google_cache(&cache_dir, &cached_names, &styles);
+
+    // Fast path: already active, on disk, and cache is not stale
+    let mut stale_files_to_unregister: Vec<(PathBuf, Option<String>)> = Vec::new();
     {
         let _guard = state.lock.lock().map_err(|_| "Activator lock poisoned".to_string())?;
         let manifest = load_manifest(&manifest_path);
@@ -1141,21 +1167,25 @@ pub async fn activate_google_font(
             if !existing.files.is_empty()
                 && existing.files.iter().all(|f| Path::new(&f.installed_path).exists())
             {
-                return Ok(ActivationResult {
-                    font_id,
-                    installed: true,
-                    already_active: true,
-                    file_count: existing.files.len(),
-                    fonts_dir: fonts_dir.to_string_lossy().to_string(),
-                });
+                if !needs_cache_refresh {
+                    return Ok(ActivationResult {
+                        font_id,
+                        installed: true,
+                        already_active: true,
+                        file_count: existing.files.len(),
+                        fonts_dir: fonts_dir.to_string_lossy().to_string(),
+                    });
+                }
+                stale_files_to_unregister = existing
+                    .files
+                    .iter()
+                    .map(|f| (PathBuf::from(&f.installed_path), f.registry_name.clone()))
+                    .collect();
             }
         }
     }
 
-    // Check offline cache first
-    let mut cached_names = list_cached_font_names(&cache_dir);
-
-    if cached_names.is_empty() {
+    if cached_names.is_empty() || needs_cache_refresh {
         let client = reqwest::Client::builder()
             .user_agent("Fontainer/1.0")
             .timeout(std::time::Duration::from_secs(20))
@@ -1201,6 +1231,18 @@ pub async fn activate_google_font(
             ));
         }
 
+        // Only clear existing stale files once we have confirmed Google returned replacement faces
+        if !stale_files_to_unregister.is_empty() {
+            platform_os::unregister_fonts_batch(&stale_files_to_unregister);
+            for (old_path, _) in &stale_files_to_unregister {
+                if old_path.starts_with(&fonts_dir) && old_path.exists() {
+                    let _ = fs::remove_file(old_path);
+                }
+            }
+        }
+        clear_cached_font_files(&cache_dir);
+        cached_names.clear();
+
         for (idx, face) in faces.iter().enumerate() {
             let resp = client
                 .get(&face.url)
@@ -1233,6 +1275,7 @@ pub async fn activate_google_font(
         if cached_names.is_empty() {
             return Err(format!("Failed to download any valid font binaries for \"{}\".", family_name));
         }
+        let _ = fs::write(cache_dir.join(GOOGLE_STYLE_CACHE_MARKER), b"1");
     }
 
     // Register in-place from cache on macOS (or copy to OS Fonts dir on Windows/Linux) + persist manifest
@@ -1901,8 +1944,27 @@ pub async fn batch_activate_drive_fonts(
         let _guard = state.lock.lock().map_err(|_| "Activator lock poisoned".to_string())?;
         let mut manifest = load_manifest(&manifest_path);
         manifest.version = 1;
+        let mut stale_to_unregister: Vec<(PathBuf, Option<String>)> = Vec::new();
         for entry in newly_installed {
-            manifest.entries.insert(entry.font_id.clone(), entry);
+            if let Some(prev) = manifest.entries.insert(entry.font_id.clone(), entry) {
+                let new_paths: HashSet<String> = manifest
+                    .entries
+                    .get(&prev.font_id)
+                    .map(|cur| cur.files.iter().map(|f| f.installed_path.clone()).collect())
+                    .unwrap_or_default();
+                for old in prev.files {
+                    if !new_paths.contains(&old.installed_path) {
+                        let old_path = PathBuf::from(&old.installed_path);
+                        if !old.external_in_place && old_path.exists() {
+                            let _ = fs::remove_file(&old_path);
+                        }
+                        stale_to_unregister.push((old_path, old.registry_name));
+                    }
+                }
+            }
+        }
+        if !stale_to_unregister.is_empty() {
+            platform_os::unregister_fonts_batch(&stale_to_unregister);
         }
         if activated_count > 0 {
             platform_os::broadcast_font_change();
@@ -1955,10 +2017,14 @@ pub async fn batch_activate_google_fonts(
 
     state.cancel_batch.store(false, Ordering::Relaxed);
     let session_only = state.session_only.load(Ordering::Relaxed);
-    let already_active = {
+    let already_active: HashMap<String, Vec<String>> = {
         let _guard = state.lock.lock().map_err(|_| "Activator lock poisoned".to_string())?;
         let manifest = load_manifest(&manifest_path);
-        manifest.entries.keys().cloned().collect::<HashSet<String>>()
+        manifest
+            .entries
+            .into_iter()
+            .map(|(k, v)| (k, v.files.into_iter().map(|f| f.file_name).collect()))
+            .collect()
     };
 
     let client = reqwest::Client::builder()
@@ -1975,18 +2041,22 @@ pub async fn batch_activate_google_fonts(
         if state.cancel_batch.load(Ordering::Relaxed) {
             break;
         }
-        if already_active.contains(&item.font_id) {
-            let done = done_counter.fetch_add(1, Ordering::Relaxed) + 1;
-            let _ = app.emit(
-                "font-sync-progress",
-                BatchProgressPayload {
-                    phase: "activate".to_string(),
-                    completed: done,
-                    total,
-                    current_name: item.family_name.clone(),
-                },
-            );
-            continue;
+        if let Some(existing_names) = already_active.get(&item.font_id) {
+            let safe_id = sanitize_segment(&item.font_id);
+            let font_cache_dir = resolve_font_cache_dir(&app, &safe_id)?;
+            if !should_refresh_google_cache(&font_cache_dir, existing_names, &item.styles) {
+                let done = done_counter.fetch_add(1, Ordering::Relaxed) + 1;
+                let _ = app.emit(
+                    "font-sync-progress",
+                    BatchProgressPayload {
+                        phase: "activate".to_string(),
+                        completed: done,
+                        total,
+                        current_name: item.family_name.clone(),
+                    },
+                );
+                continue;
+            }
         }
 
         let sem = semaphore.clone();
@@ -2007,7 +2077,7 @@ pub async fn batch_activate_google_fonts(
             let safe_id = sanitize_segment(&item.font_id);
             let font_cache_dir = resolve_font_cache_dir(&app_clone, &safe_id).ok()?;
 
-            // 1. Check local disk cache first
+            // 1. Check local disk cache first & detect stale single-file variable caches
             let mut cached_files: Vec<(String, PathBuf)> = Vec::new();
             if font_cache_dir.is_dir() {
                 if let Ok(entries) = fs::read_dir(&font_cache_dir) {
@@ -2023,9 +2093,13 @@ pub async fn batch_activate_google_fonts(
                     }
                 }
             }
+            let cached_names_only: Vec<String> =
+                cached_files.iter().map(|(n, _)| n.clone()).collect();
+            let needs_refresh =
+                should_refresh_google_cache(&font_cache_dir, &cached_names_only, &item.styles);
 
             // 2. Otherwise fetch CSS2 -> .ttf files from fonts.gstatic.com into cache
-            if cached_files.is_empty() {
+            if cached_files.is_empty() || needs_refresh {
                 let css_url = build_google_css2_url(&item.family_name, &item.styles);
                 let css_resp = client.get(&css_url).send().await.ok()?;
                 if !css_resp.status().is_success() {
@@ -2037,6 +2111,10 @@ pub async fn batch_activate_google_fonts(
                     return None;
                 }
                 let _ = fs::create_dir_all(&font_cache_dir);
+                if needs_refresh {
+                    clear_cached_font_files(&font_cache_dir);
+                    cached_files.clear();
+                }
                 for (idx, face) in faces.into_iter().take(12).enumerate() {
                     if app_clone
                         .state::<FontActivatorState>()
@@ -2074,6 +2152,9 @@ pub async fn batch_activate_google_fonts(
                     if fs::write(&cache_path, &bytes).is_ok() {
                         cached_files.push((fname, cache_path));
                     }
+                }
+                if !cached_files.is_empty() {
+                    let _ = fs::write(font_cache_dir.join(GOOGLE_STYLE_CACHE_MARKER), b"1");
                 }
             }
 
@@ -2160,8 +2241,27 @@ pub async fn batch_activate_google_fonts(
         let _guard = state.lock.lock().map_err(|_| "Activator lock poisoned".to_string())?;
         let mut manifest = load_manifest(&manifest_path);
         manifest.version = 1;
+        let mut stale_to_unregister: Vec<(PathBuf, Option<String>)> = Vec::new();
         for entry in newly_installed {
-            manifest.entries.insert(entry.font_id.clone(), entry);
+            if let Some(prev) = manifest.entries.insert(entry.font_id.clone(), entry) {
+                let new_paths: HashSet<String> = manifest
+                    .entries
+                    .get(&prev.font_id)
+                    .map(|cur| cur.files.iter().map(|f| f.installed_path.clone()).collect())
+                    .unwrap_or_default();
+                for old in prev.files {
+                    if !new_paths.contains(&old.installed_path) {
+                        let old_path = PathBuf::from(&old.installed_path);
+                        if !old.external_in_place && old_path.exists() {
+                            let _ = fs::remove_file(&old_path);
+                        }
+                        stale_to_unregister.push((old_path, old.registry_name));
+                    }
+                }
+            }
+        }
+        if !stale_to_unregister.is_empty() {
+            platform_os::unregister_fonts_batch(&stale_to_unregister);
         }
         if activated_count > 0 {
             platform_os::broadcast_font_change();
@@ -2762,8 +2862,27 @@ pub async fn batch_activate_fontshare_fonts(
         let _guard = state.lock.lock().map_err(|_| "Activator lock poisoned".to_string())?;
         let mut manifest = load_manifest(&manifest_path);
         manifest.version = 1;
+        let mut stale_to_unregister: Vec<(PathBuf, Option<String>)> = Vec::new();
         for entry in newly_installed {
-            manifest.entries.insert(entry.font_id.clone(), entry);
+            if let Some(prev) = manifest.entries.insert(entry.font_id.clone(), entry) {
+                let new_paths: HashSet<String> = manifest
+                    .entries
+                    .get(&prev.font_id)
+                    .map(|cur| cur.files.iter().map(|f| f.installed_path.clone()).collect())
+                    .unwrap_or_default();
+                for old in prev.files {
+                    if !new_paths.contains(&old.installed_path) {
+                        let old_path = PathBuf::from(&old.installed_path);
+                        if !old.external_in_place && old_path.exists() {
+                            let _ = fs::remove_file(&old_path);
+                        }
+                        stale_to_unregister.push((old_path, old.registry_name));
+                    }
+                }
+            }
+        }
+        if !stale_to_unregister.is_empty() {
+            platform_os::unregister_fonts_batch(&stale_to_unregister);
         }
         if activated_count > 0 {
             platform_os::broadcast_font_change();
@@ -3192,6 +3311,41 @@ mod tests {
         let extracted = extract_fontshare_desktop_files(&buf).unwrap();
         assert_eq!(extracted.len(), 1);
         assert_eq!(extracted[0].0, "Aktura-Regular.otf");
+    }
+
+    #[test]
+    fn detects_stale_single_file_google_font_cache() {
+        let dir = std::env::temp_dir().join(format!("fontainer_gf_cache_test_{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+
+        let multi_styles = vec![
+            GoogleFontStyleInput { weight: 200, italic: false },
+            GoogleFontStyleInput { weight: 400, italic: false },
+            GoogleFontStyleInput { weight: 700, italic: false },
+        ];
+        // Empty cache always refreshes
+        assert!(should_refresh_google_cache(&dir, &[], &multi_styles));
+        // Pre-v1.3.5 single-file cache without marker refreshes when multiple styles exist
+        assert!(should_refresh_google_cache(
+            &dir,
+            &["Cairo_400_0.ttf".to_string()],
+            &multi_styles
+        ));
+        // Single style request does not refresh when 1 file is already cached
+        assert!(!should_refresh_google_cache(
+            &dir,
+            &["Cairo_400_0.ttf".to_string()],
+            &[GoogleFontStyleInput { weight: 400, italic: false }]
+        ));
+        // Once marker is written, never re-downloads even if Google returned fewer files
+        fs::write(dir.join(GOOGLE_STYLE_CACHE_MARKER), b"1").unwrap();
+        assert!(!should_refresh_google_cache(
+            &dir,
+            &["Material_400_0.ttf".to_string()],
+            &multi_styles
+        ));
+        let _ = fs::remove_dir_all(&dir);
     }
 
     #[test]
