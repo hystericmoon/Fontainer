@@ -6,7 +6,7 @@ import {
   signInWithRedirect,
 } from 'firebase/auth';
 import { CheckCircle2, Loader2 } from 'lucide-react';
-import { GoogleSignInButton } from './CloudConnectionsModal';
+import { GoogleSignInButton } from './GoogleSignInButton';
 import { auth, SCOPES } from '../services/firebase';
 
 const DESKTOP_AUTH_STORAGE_KEY = 'fontainer-desktop-auth-session';

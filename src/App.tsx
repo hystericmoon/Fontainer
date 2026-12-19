@@ -1,5 +1,5 @@
 import React, { Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { Theme } from '@astryxdesign/core';
+import { Theme } from '@astryxdesign/core/theme';
 import { Button } from '@astryxdesign/core/Button';
 import {
   CheckCircle2,
@@ -14,12 +14,11 @@ import {
   X,
 } from 'lucide-react';
 import { defaultThemeSlug, themes } from './astryx-themes';
-import { FilterBar } from './components/FilterBar';
 import { FontGrid } from './components/FontGrid';
-import { FontRow } from './components/FontRow';
 import { InspectorPanel } from './components/InspectorPanel';
 import { Sidebar } from './components/Sidebar';
 import { Toolbar } from './components/Toolbar';
+import { VirtualizedFontList } from './components/VirtualizedFontList';
 import { useFontainerStore } from './hooks/useFontainerStore';
 import { useOnlineStatus, usePWAInstall } from './hooks/usePWAInstall';
 import {
@@ -31,6 +30,7 @@ import {
   type DesktopUpdateInfo,
 } from './services/desktopFontActivator';
 import { countActiveFilterFacets } from './utils/fontFilter';
+import { attachFontPreviewScrollContainer } from './utils/fontPreviewScheduler';
 import { TOTAL_ICON_COUNT } from './utils/iconCount';
 import {
   decodeSharedFontStack,
@@ -38,6 +38,12 @@ import {
   type SharedFontStackPayload,
 } from './utils/sharedStack';
 
+const AdobeCoreSyncHint = lazy(() =>
+  import('./components/AdobeCoreSyncHint').then((m) => ({ default: m.AdobeCoreSyncHint })),
+);
+const FilterBar = lazy(() =>
+  import('./components/FilterBar').then((m) => ({ default: m.FilterBar })),
+);
 const CloudConnectionsModal = lazy(() =>
   import('./components/CloudConnectionsModal').then((m) => ({ default: m.CloudConnectionsModal })),
 );
@@ -111,6 +117,8 @@ export default function App() {
   const [checkingUpdates, setCheckingUpdates] = useState(false);
   const [updateProgress, setUpdateProgress] = useState<number | null>(null);
   const [activeSubfolder, setActiveSubfolder] = useState<string>('');
+  const [mainScrollEl, setMainScrollEl] = useState<HTMLElement | null>(null);
+  const [keyboardScrollIndex, setKeyboardScrollIndex] = useState<number | null>(null);
 
   const handleCheckForUpdates = async () => {
     if (!store.isDesktop || checkingUpdates) return;
@@ -145,11 +153,15 @@ export default function App() {
   };
 
   const searchInputRef = useRef<HTMLInputElement | null>(null);
-  const loadMoreRef = useRef<HTMLDivElement | null>(null);
   const dragDepthRef = useRef(0);
   const dragWatchdogRef = useRef<number | null>(null);
   const importLocalFontsRef = useRef(store.importLocalFonts);
   importLocalFontsRef.current = store.importLocalFonts;
+
+  // Attach shared scroll-velocity pause/debounce scheduler to the main font viewport
+  useEffect(() => {
+    return attachFontPreviewScrollContainer(mainScrollEl);
+  }, [mainScrollEl]);
 
   // Bulletproof global file drag-and-drop overlay (never sticks when leaving window/iframe)
   useEffect(() => {
@@ -232,28 +244,14 @@ export default function App() {
     };
   }, []);
 
-  // Reset pagination batch whenever destination, view mode, or filter changes
+  // Reset scroll position & waterfall batch whenever destination, view mode, or filter changes
   useEffect(() => {
     setVisibleLimit(INITIAL_BATCH_SIZE);
-  }, [store.destination, store.filters, store.viewMode]);
-
-  // Progressive infinite scroll for 1,700+ live fonts
-  useEffect(() => {
-    const sentinel = loadMoreRef.current;
-    if (!sentinel || typeof IntersectionObserver === 'undefined') return;
-    if (visibleLimit >= store.visibleFonts.length) return;
-
-    const observer = new IntersectionObserver(
-      (entries) => {
-        if (entries.some((e) => e.isIntersecting)) {
-          setVisibleLimit((prev) => Math.min(prev + BATCH_STEP, store.visibleFonts.length));
-        }
-      },
-      { rootMargin: '320px 0px' },
-    );
-    observer.observe(sentinel);
-    return () => observer.disconnect();
-  }, [visibleLimit, store.visibleFonts.length]);
+    setKeyboardScrollIndex(null);
+    if (mainScrollEl) {
+      mainScrollEl.scrollTop = 0;
+    }
+  }, [store.destination, store.filters, store.viewMode, mainScrollEl]);
 
   // macOS keyboard shortcuts: ⌘F Search, ⌘, Preferences, ⌘I Inspector, Esc close modals
   useEffect(() => {
@@ -372,13 +370,12 @@ export default function App() {
     });
   }, [store.visibleFonts, activeSubfolder]);
 
-  const renderedFonts = useMemo(
+  const waterfallFonts = useMemo(
     () => subfolderFilteredFonts.slice(0, visibleLimit),
     [subfolderFilteredFonts, visibleLimit],
   );
-  const hasMoreFonts = visibleLimit < subfolderFilteredFonts.length;
 
-  // Keyboard-first browsing: ↑/↓ step through fonts, Space toggles activation, S toggles Star
+  // Keyboard-first browsing: ↑/↓ step through all virtualized fonts, Space toggles activation, S toggles Star
   useEffect(() => {
     const onBrowseKeyDown = (e: KeyboardEvent) => {
       if (activeModal || store.destination.type === 'icons') return;
@@ -393,17 +390,25 @@ export default function App() {
         return;
       }
       if (e.metaKey || e.ctrlKey || e.altKey) return;
-      if (renderedFonts.length === 0) return;
+      if (subfolderFilteredFonts.length === 0) return;
 
-      const curIdx = renderedFonts.findIndex((f) => f.id === store.selectedFont?.id);
+      const curIdx = subfolderFilteredFonts.findIndex((f) => f.id === store.selectedFont?.id);
       if (e.key === 'ArrowDown') {
         e.preventDefault();
-        const next = renderedFonts[Math.min(renderedFonts.length - 1, curIdx + 1)];
-        if (next) store.setSelectedFontId(next.id);
+        const nextIdx = Math.min(subfolderFilteredFonts.length - 1, curIdx + 1);
+        const next = subfolderFilteredFonts[nextIdx];
+        if (next) {
+          store.setSelectedFontId(next.id);
+          setKeyboardScrollIndex(nextIdx);
+        }
       } else if (e.key === 'ArrowUp') {
         e.preventDefault();
-        const prev = renderedFonts[Math.max(0, curIdx <= 0 ? 0 : curIdx - 1)];
-        if (prev) store.setSelectedFontId(prev.id);
+        const prevIdx = Math.max(0, curIdx <= 0 ? 0 : curIdx - 1);
+        const prev = subfolderFilteredFonts[prevIdx];
+        if (prev) {
+          store.setSelectedFontId(prev.id);
+          setKeyboardScrollIndex(prevIdx);
+        }
       } else if (e.key === ' ' && store.selectedFont) {
         e.preventDefault();
         store.toggleFontActivation(store.selectedFont.id);
@@ -414,7 +419,7 @@ export default function App() {
     };
     window.addEventListener('keydown', onBrowseKeyDown);
     return () => window.removeEventListener('keydown', onBrowseKeyDown);
-  }, [activeModal, renderedFonts, store]);
+  }, [activeModal, subfolderFilteredFonts, store]);
 
   const handleExportListDevHandoff = async (listId: string) => {
     const list = store.fontLists.find((l) => l.id === listId);
@@ -557,6 +562,8 @@ export default function App() {
             sessionOnlyMode={store.sessionOnlyMode}
             onToggleSessionOnlyMode={() => void store.toggleSessionOnlyMode()}
             onOpenOsFontsFolder={() => void store.openOsFontsFolder()}
+            fontCacheStats={store.fontCacheStats}
+            onOpenCacheManager={() => setActiveModal('preferences')}
             desktopUpdate={desktopUpdate}
             checkingUpdates={checkingUpdates}
             updateProgress={updateProgress}
@@ -654,6 +661,18 @@ export default function App() {
             </div>
           )}
 
+          {/* Subtle macOS Adobe Creative Cloud Core Sync Health Hint */}
+          {store.isDesktop &&
+            store.adobeCoreSyncHealth?.supported &&
+            !store.adobeCoreSyncHealth.healthy && (
+              <Suspense fallback={null}>
+                <AdobeCoreSyncHint
+                  health={store.adobeCoreSyncHealth}
+                  onRecheck={store.refreshAdobeCoreSyncHealth}
+                />
+              </Suspense>
+            )}
+
           <Toolbar
             title={currentTitle}
             resultCount={
@@ -690,11 +709,13 @@ export default function App() {
 
           {/* Collapsible Multi-Facet Filter Bar */}
           {filterBarOpen && (
-            <FilterBar
-              filters={store.filters}
-              onUpdate={store.updateFilters}
-              activeCount={activeFilterCount}
-            />
+            <Suspense fallback={null}>
+              <FilterBar
+                filters={store.filters}
+                onUpdate={store.updateFilters}
+                activeCount={activeFilterCount}
+              />
+            </Suspense>
           )}
 
           {/* Batch Action Bar (appears when 1+ fonts are checked) */}
@@ -800,6 +821,7 @@ export default function App() {
           {/* Main Viewport + Inspector Split */}
           <div className="flex-1 min-h-0 flex">
             <main
+              ref={setMainScrollEl}
               aria-label="Font Specimens"
               className={`flex-1 min-w-0 h-full overflow-y-auto ${canvasBgClass}`}
             >
@@ -897,94 +919,62 @@ export default function App() {
                   }
                 >
                   <WaterfallView
-                    fonts={renderedFonts}
+                    fonts={waterfallFonts}
                     selectedFont={store.selectedFont}
                     preview={store.preview}
                     onSelectFont={store.setSelectedFontId}
                     onToggleActivate={store.toggleFontActivation}
                   />
+                  {visibleLimit < subfolderFilteredFonts.length && (
+                    <div className="px-4 py-5 flex items-center justify-center gap-3 text-[12px] text-neutral-500">
+                      <Button
+                        variant="secondary"
+                        size="sm"
+                        label="Load More"
+                        onClick={() =>
+                          setVisibleLimit((prev) =>
+                            Math.min(prev + BATCH_STEP, subfolderFilteredFonts.length),
+                          )
+                        }
+                      />
+                    </div>
+                  )}
                 </Suspense>
               ) : store.viewMode === 'grid' ? (
-                <>
-                  <FontGrid
-                    fonts={renderedFonts}
-                    selectedFontId={store.selectedFont?.id ?? ''}
-                    preview={store.preview}
-                    compareIds={store.compareIds}
-                    onSelectFont={store.setSelectedFontId}
-                    onToggleActivate={store.toggleFontActivation}
-                    onToggleStar={store.toggleStar}
-                    onToggleCompare={store.toggleCompare}
-                  />
-                  {hasMoreFonts && (
-                    <div
-                      ref={loadMoreRef}
-                      className="px-5 py-6 flex items-center justify-center gap-3 text-[12px] text-neutral-500"
-                    >
-                      <span className="font-code tabular-nums">
-                        Showing {renderedFonts.length.toLocaleString()} of{' '}
-                        {store.visibleFonts.length.toLocaleString()} families
-                      </span>
-                      <Button
-                        variant="secondary"
-                        size="sm"
-                        label="Load More"
-                        onClick={() =>
-                          setVisibleLimit((prev) =>
-                            Math.min(prev + BATCH_STEP, store.visibleFonts.length),
-                          )
-                        }
-                      />
-                    </div>
-                  )}
-                </>
+                <FontGrid
+                  fonts={subfolderFilteredFonts}
+                  selectedFontId={store.selectedFont?.id ?? ''}
+                  preview={store.preview}
+                  compareIds={store.compareIds}
+                  scrollElement={mainScrollEl}
+                  onSelectFont={store.setSelectedFontId}
+                  onToggleActivate={store.toggleFontActivation}
+                  onToggleStar={store.toggleStar}
+                  onToggleCompare={store.toggleCompare}
+                />
               ) : (
-                <div data-testid="font-list">
-                  {renderedFonts.map((font) => (
-                    <FontRow
-                      key={font.id}
-                      font={font}
-                      libraryName={libraryMap[font.libraryId] ?? 'Library'}
-                      preview={store.preview}
-                      selected={store.selectedFont?.id === font.id}
-                      checked={checkedIdSet.has(font.id)}
-                      expanded={Boolean(expandedFamilyIds[font.id])}
-                      inCompare={compareIdSet.has(font.id)}
-                      fontLists={store.fontLists}
-                      onSelect={store.setSelectedFontId}
-                      onToggleCheck={store.toggleCheckedFont}
-                      onToggleExpand={toggleExpandFamily}
-                      onToggleActivate={store.toggleFontActivation}
-                      onToggleStyleActivate={store.toggleStyleActivation}
-                      onToggleStar={store.toggleStar}
-                      onToggleCompare={store.toggleCompare}
-                      onAddToList={handleAddFontToList}
-                      onRemoveFont={store.removeFontFamily}
-                      onCopyCss={handleCopyCssSync}
-                    />
-                  ))}
-                  {hasMoreFonts && (
-                    <div
-                      ref={loadMoreRef}
-                      className="px-4 py-6 flex items-center justify-center gap-3 text-[12px] text-neutral-500 border-b border-[var(--color-border)]"
-                    >
-                      <span className="font-code tabular-nums">
-                        Showing {renderedFonts.length.toLocaleString()} of{' '}
-                        {store.visibleFonts.length.toLocaleString()} families
-                      </span>
-                      <Button
-                        variant="secondary"
-                        size="sm"
-                        label="Load More"
-                        onClick={() =>
-                          setVisibleLimit((prev) =>
-                            Math.min(prev + BATCH_STEP, store.visibleFonts.length),
-                          )
-                        }
-                      />
-                    </div>
-                  )}
-                </div>
+                <VirtualizedFontList
+                  fonts={subfolderFilteredFonts}
+                  libraryMap={libraryMap}
+                  preview={store.preview}
+                  selectedFontId={store.selectedFont?.id ?? null}
+                  checkedIdSet={checkedIdSet}
+                  expandedFamilyIds={expandedFamilyIds}
+                  compareIdSet={compareIdSet}
+                  fontLists={store.fontLists}
+                  scrollElement={mainScrollEl}
+                  scrollToFontIndex={keyboardScrollIndex}
+                  onSelect={store.setSelectedFontId}
+                  onToggleCheck={store.toggleCheckedFont}
+                  onToggleExpand={toggleExpandFamily}
+                  onToggleActivate={store.toggleFontActivation}
+                  onToggleStyleActivate={store.toggleStyleActivation}
+                  onToggleStar={store.toggleStar}
+                  onToggleCompare={store.toggleCompare}
+                  onAddToList={handleAddFontToList}
+                  onRemoveFont={store.removeFontFamily}
+                  onCopyCss={handleCopyCssSync}
+                />
               )}
             </main>
 
@@ -1097,6 +1087,11 @@ export default function App() {
               updateProgress={updateProgress}
               onCheckForUpdates={() => void handleCheckForUpdates()}
               onInstallDesktopUpdate={handleInstallDesktopUpdate}
+              fontCacheStats={store.fontCacheStats}
+              cacheBusy={store.cacheBusy}
+              onRefreshCacheStats={() => void store.refreshFontCacheStats()}
+              onPruneInactiveCache={() => void store.pruneInactiveCache()}
+              onToggleAutoPruneCache={(enabled) => void store.toggleAutoPruneCache(enabled)}
             />
           )}
 

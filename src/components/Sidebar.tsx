@@ -26,10 +26,22 @@ import {
   Type,
   Wand2,
 } from 'lucide-react';
-import { APP_VERSION, type DesktopUpdateInfo } from '../services/desktopFontActivator';
+import {
+  APP_VERSION,
+  type DesktopUpdateInfo,
+  type FontCacheStats,
+} from '../services/desktopFontActivator';
 import type { FontLibrary, FontList, SidebarDestination, SmartList } from '../types/font';
-import { GoogleSignInButton } from './CloudConnectionsModal';
+import { GoogleSignInButton } from './GoogleSignInButton';
 import { TOTAL_ICON_COUNT } from '../utils/iconCount';
+
+function formatCompactBytes(bytes: number): string {
+  if (!Number.isFinite(bytes) || bytes <= 0) return 'Clean';
+  const mb = bytes / (1024 * 1024);
+  if (mb < 1) return `${Math.max(1, Math.round(bytes / 1024))} KB`;
+  if (mb < 1024) return `${mb.toFixed(mb >= 100 ? 0 : 1)} MB`;
+  return `${(mb / 1024).toFixed(2)} GB`;
+}
 
 interface SidebarProps {
   destination: SidebarDestination;
@@ -72,6 +84,8 @@ interface SidebarProps {
   sessionOnlyMode?: boolean;
   onToggleSessionOnlyMode?: () => void;
   onOpenOsFontsFolder?: () => void;
+  fontCacheStats?: FontCacheStats | null;
+  onOpenCacheManager?: () => void;
   desktopUpdate?: DesktopUpdateInfo | null;
   checkingUpdates?: boolean;
   updateProgress?: number | null;
@@ -121,6 +135,8 @@ export const Sidebar: React.FC<SidebarProps> = ({
   sessionOnlyMode = false,
   onToggleSessionOnlyMode,
   onOpenOsFontsFolder,
+  fontCacheStats = null,
+  onOpenCacheManager,
   desktopUpdate = null,
   checkingUpdates = false,
   updateProgress = null,
@@ -714,6 +730,28 @@ export const Sidebar: React.FC<SidebarProps> = ({
               }`}
             >
               {sessionOnlyMode ? 'Temp' : 'Perm'}
+            </span>
+          </button>
+        )}
+        {isDesktop && onOpenCacheManager && (
+          <button
+            type="button"
+            onClick={onOpenCacheManager}
+            title="Inspect active vs inactive font cache and free disk space"
+            className="w-full flex items-center justify-between px-2.5 py-1.5 rounded-lg text-[12px] text-neutral-600 dark:text-neutral-300 hover:bg-black/[0.05] dark:hover:bg-white/[0.07] hover:text-neutral-900 dark:hover:text-neutral-100 transition-colors cursor-pointer"
+          >
+            <span className="flex items-center gap-2 min-w-0">
+              <Trash2 className="w-3.5 h-3.5 text-neutral-500 shrink-0" />
+              <span className="truncate">Free Space</span>
+            </span>
+            <span
+              className={`font-code tabular-nums text-[10.5px] shrink-0 ${
+                (fontCacheStats?.inactiveBytes ?? 0) > 0
+                  ? 'text-amber-600 dark:text-amber-400 font-medium'
+                  : 'text-neutral-400 dark:text-neutral-500'
+              }`}
+            >
+              {fontCacheStats ? formatCompactBytes(fontCacheStats.inactiveBytes) : 'Cache'}
             </span>
           </button>
         )}

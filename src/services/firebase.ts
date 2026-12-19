@@ -10,7 +10,6 @@ import {
   signOut,
   type User,
 } from 'firebase/auth';
-import { doc, getDocFromServer, getFirestore } from 'firebase/firestore';
 import firebaseConfig from '../../firebase-applet-config.json';
 import { isTauriDesktop, startDesktopAuthSession } from './desktopFontActivator';
 
@@ -29,13 +28,13 @@ function resolveAuthDomain(): string {
   return firebaseConfig.authDomain;
 }
 
-const app = initializeApp({
+export const firebaseApp = initializeApp({
   ...firebaseConfig,
   authDomain: resolveAuthDomain(),
 });
 
-export const db = getFirestore(app, firebaseConfig.firestoreDatabaseId);
-export const auth = getAuth(app);
+export const firestoreDatabaseId = firebaseConfig.firestoreDatabaseId;
+export const auth = getAuth(firebaseApp);
 
 // Strictly in-memory OAuth access token cache (never stored in localStorage/sessionStorage)
 let cachedDriveAccessToken: string | null = null;
@@ -92,19 +91,6 @@ export function handleFirestoreError(
   };
   console.error('Firestore Error: ', JSON.stringify(errInfo));
   throw new Error(JSON.stringify(errInfo));
-}
-
-async function testConnection() {
-  try {
-    await getDocFromServer(doc(db, 'test', 'connection'));
-  } catch (error) {
-    if (error instanceof Error && error.message.includes('the client is offline')) {
-      console.error('Please check your Firebase configuration.');
-    }
-  }
-}
-if (import.meta.env.DEV) {
-  void testConnection();
 }
 
 function isTopLevelWindow(): boolean {

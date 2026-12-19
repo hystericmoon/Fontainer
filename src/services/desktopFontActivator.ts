@@ -88,6 +88,35 @@ export interface ZeroCopyFolderResult {
   fonts: NativeScannedSystemFont[];
 }
 
+export interface FontCacheStats {
+  activeBytes: number;
+  inactiveBytes: number;
+  activeCount: number;
+  inactiveCount: number;
+  cacheDir: string;
+  autoPruneInactive: boolean;
+}
+
+export interface PruneCacheResult {
+  freedBytes: number;
+  removedFolders: number;
+  activeBytes: number;
+  inactiveBytes: number;
+  inactiveCount: number;
+}
+
+export interface AdobeCoreSyncHealth {
+  platform: string;
+  supported: boolean;
+  installed: boolean;
+  running: boolean;
+  entitlementsFound: boolean;
+  entitlementsStale: boolean;
+  entitlementsAgeHours: number | null;
+  healthy: boolean;
+  message: string | null;
+}
+
 export const DEFAULT_HOSTED_WEB_URL = 'https://fontainer-alpha.vercel.app';
 
 /**
@@ -444,6 +473,26 @@ export async function subscribeBatchProgress(
     onProgress(event.payload);
   });
   return unlisten;
+}
+
+export async function getFontCacheStats(): Promise<FontCacheStats | null> {
+  if (!isTauriDesktop()) return null;
+  return invoke<FontCacheStats>('get_font_cache_stats');
+}
+
+export async function pruneInactiveFontCache(): Promise<PruneCacheResult | null> {
+  if (!isTauriDesktop()) return null;
+  return invoke<PruneCacheResult>('prune_inactive_font_cache');
+}
+
+export async function setAutoPruneCache(enabled: boolean): Promise<boolean> {
+  if (!isTauriDesktop()) return false;
+  return invoke<boolean>('set_auto_prune_cache', { enabled });
+}
+
+export async function getAdobeCoreSyncHealth(): Promise<AdobeCoreSyncHealth | null> {
+  if (!isTauriDesktop()) return null;
+  return invoke<AdobeCoreSyncHealth>('get_adobe_core_sync_health');
 }
 
 export async function startDesktopAuthSession(

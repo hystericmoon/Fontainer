@@ -15,7 +15,12 @@ import {
   Upload,
   X,
 } from 'lucide-react';
-import { APP_VERSION, type DesktopUpdateInfo } from '../services/desktopFontActivator';
+import {
+  APP_VERSION,
+  type DesktopUpdateInfo,
+  type FontCacheStats,
+} from '../services/desktopFontActivator';
+import { DesktopCacheManager } from './DesktopCacheManager';
 import type {
   DuplicateGroup,
   FontFamily,
@@ -523,6 +528,11 @@ export const PreferencesModal: React.FC<{
   updateProgress?: number | null;
   onCheckForUpdates?: () => void;
   onInstallDesktopUpdate?: () => void;
+  fontCacheStats?: FontCacheStats | null;
+  cacheBusy?: boolean;
+  onRefreshCacheStats?: () => void;
+  onPruneInactiveCache?: () => void;
+  onToggleAutoPruneCache?: (enabled: boolean) => void;
 }> = ({
   theme,
   onSetTheme,
@@ -534,8 +544,13 @@ export const PreferencesModal: React.FC<{
   updateProgress = null,
   onCheckForUpdates,
   onInstallDesktopUpdate,
+  fontCacheStats = null,
+  cacheBusy = false,
+  onRefreshCacheStats,
+  onPruneInactiveCache,
+  onToggleAutoPruneCache,
 }) => (
-  <SheetBackdrop title="Fontainer Preferences" onClose={onClose} width={520}>
+  <SheetBackdrop title="Fontainer Preferences" onClose={onClose} width={540}>
     <div className="space-y-5 text-[12px]">
       <section>
         <h3 className="text-[12px] font-semibold text-[var(--color-text-primary)] mb-2">
@@ -600,6 +615,16 @@ export const PreferencesModal: React.FC<{
             />
           </div>
         </section>
+      )}
+
+      {isDesktop && onRefreshCacheStats && onPruneInactiveCache && onToggleAutoPruneCache && (
+        <DesktopCacheManager
+          stats={fontCacheStats}
+          busy={cacheBusy}
+          onRefresh={onRefreshCacheStats}
+          onPrune={onPruneInactiveCache}
+          onToggleAutoPrune={onToggleAutoPruneCache}
+        />
       )}
 
       <section className="pt-3 border-t border-[var(--color-border)] flex items-center justify-between gap-3">

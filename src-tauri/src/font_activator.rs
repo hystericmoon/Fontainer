@@ -14,6 +14,7 @@ pub struct FontActivatorState {
     pub lock: Mutex<()>,
     pub session_only: AtomicBool,
     pub cancel_batch: AtomicBool,
+    pub auto_prune_inactive: AtomicBool,
 }
 
 impl Default for FontActivatorState {
@@ -22,6 +23,7 @@ impl Default for FontActivatorState {
             lock: Mutex::new(()),
             session_only: AtomicBool::new(false),
             cancel_batch: AtomicBool::new(false),
+            auto_prune_inactive: AtomicBool::new(false),
         }
     }
 }
@@ -157,6 +159,48 @@ pub struct ZeroCopyFolderResult {
     pub fonts: Vec<ScannedSystemFont>,
 }
 
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct FontCacheStats {
+    pub active_bytes: u64,
+    pub inactive_bytes: u64,
+    pub active_count: usize,
+    pub inactive_count: usize,
+    pub cache_dir: String,
+    pub auto_prune_inactive: bool,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PruneCacheResult {
+    pub freed_bytes: u64,
+    pub removed_folders: usize,
+    pub active_bytes: u64,
+    pub inactive_bytes: u64,
+    pub inactive_count: usize,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AdobeCoreSyncHealth {
+    pub platform: String,
+    pub supported: bool,
+    pub installed: bool,
+    pub running: bool,
+    pub entitlements_found: bool,
+    pub entitlements_stale: bool,
+    pub entitlements_age_hours: Option<u64>,
+    pub healthy: bool,
+    pub message: Option<String>,
+}
+
+#[derive(Debug, Default, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct CacheSettings {
+    #[serde(default)]
+    auto_prune_inactive: bool,
+}
+
 /// Returns the current OS platform label.
 pub fn current_platform() -> &'static str {
     #[cfg(target_os = "macos")]
@@ -208,15 +252,228 @@ fn resolve_manifest_path(app: &AppHandle) -> Result<PathBuf, String> {
     Ok(data_dir.join("activated_fonts_manifest.json"))
 }
 
-fn resolve_font_cache_dir(app: &AppHandle, safe_font_id: &str) -> Result<PathBuf, String> {
+fn resolve_font_cache_root(app: &AppHandle) -> Result<PathBuf, String> {
     let data_dir = app
         .path()
         .app_data_dir()
         .map_err(|e| format!("Failed to resolve app data directory: {e}"))?;
-    let cache_dir = data_dir.join("font-cache").join(safe_font_id);
+    Ok(data_dir.join("font-cache"))
+}
+
+fn resolve_font_cache_dir(app: &AppHandle, safe_font_id: &str) -> Result<PathBuf, String> {
+    let cache_dir = resolve_font_cache_root(app)?.join(safe_font_id);
     fs::create_dir_all(&cache_dir)
         .map_err(|e| format!("Failed to create font cache directory: {e}"))?;
     Ok(cache_dir)
+}
+
+fn resolve_cache_settings_path(app: &AppHandle) -> Result<PathBuf, String> {
+    let data_dir = app
+        .path()
+        .app_data_dir()
+        .map_err(|e| format!("Failed to resolve app data directory: {e}"))?;
+    fs::create_dir_all(&data_dir)
+        .map_err(|e| format!("Failed to create app data directory: {e}"))?;
+    Ok(data_dir.join("cache_settings.json"))
+}
+
+fn load_cache_settings(path: &Path) -> CacheSettings {
+    fs::read_to_string(path)
+        .ok()
+        .and_then(|raw| serde_json::from_str::<CacheSettings>(&raw).ok())
+        .unwrap_or_default()
+}
+
+fn save_cache_settings(path: &Path, settings: &CacheSettings) -> Result<(), String> {
+    let serialized = serde_json::to_string(settings)
+        .map_err(|e| format!("Failed to serialize cache settings: {e}"))?;
+    let tmp_path = path.with_extension("json.tmp");
+    fs::write(&tmp_path, serialized)
+        .map_err(|e| format!("Failed to write temporary cache settings: {e}"))?;
+    fs::rename(&tmp_path, path).map_err(|e| format!("Failed to commit cache settings: {e}"))
+}
+
+/// Restores persisted cache settings (such as auto-prune on deactivation) during desktop startup.
+pub fn init_cache_settings(app: &AppHandle) {
+    let Ok(settings_path) = resolve_cache_settings_path(app) else {
+        return;
+    };
+    let settings = load_cache_settings(&settings_path);
+    if let Some(state) = app.try_state::<FontActivatorState>() {
+        state
+            .auto_prune_inactive
+            .store(settings.auto_prune_inactive, Ordering::Relaxed);
+    }
+}
+
+fn dir_size_bytes(dir: &Path) -> u64 {
+    fn walk(path: &Path, depth: usize) -> u64 {
+        if depth > 8 {
+            return 0;
+        }
+        let Ok(entries) = fs::read_dir(path) else {
+            return 0;
+        };
+        let mut total = 0u64;
+        for entry in entries.flatten() {
+            let Ok(ft) = entry.file_type() else {
+                continue;
+            };
+            if ft.is_symlink() {
+                continue;
+            }
+            if ft.is_dir() {
+                total = total.saturating_add(walk(&entry.path(), depth + 1));
+            } else if ft.is_file() {
+                if let Ok(meta) = entry.metadata() {
+                    total = total.saturating_add(meta.len());
+                }
+            }
+        }
+        total
+    }
+    walk(dir, 0)
+}
+
+/// Collects all direct `font-cache/<folder>` names currently referenced by `activated_fonts_manifest.json`.
+fn collect_active_cache_folder_names(
+    cache_root: &Path,
+    manifest: &ActivatorManifest,
+) -> HashSet<String> {
+    let mut active = HashSet::with_capacity(manifest.entries.len());
+    let canon_root = fs::canonicalize(cache_root).ok();
+
+    for (font_id, entry) in &manifest.entries {
+        active.insert(sanitize_segment(font_id));
+        for file in &entry.files {
+            let path = Path::new(&file.installed_path);
+            if let Ok(rel) = path.strip_prefix(cache_root) {
+                if let Some(std::path::Component::Normal(first)) = rel.components().next() {
+                    active.insert(first.to_string_lossy().to_string());
+                }
+            } else if let Some(ref root_canon) = canon_root {
+                if let Ok(canon_file) = fs::canonicalize(path) {
+                    if let Ok(rel) = canon_file.strip_prefix(root_canon) {
+                        if let Some(std::path::Component::Normal(first)) = rel.components().next() {
+                            active.insert(first.to_string_lossy().to_string());
+                        }
+                    }
+                }
+            }
+        }
+    }
+    active
+}
+
+fn compute_cache_stats(
+    cache_root: &Path,
+    manifest: &ActivatorManifest,
+    auto_prune_inactive: bool,
+) -> FontCacheStats {
+    let mut active_bytes = 0u64;
+    let mut inactive_bytes = 0u64;
+    let mut active_count = 0usize;
+    let mut inactive_count = 0usize;
+
+    if cache_root.is_dir() {
+        let active_folders = collect_active_cache_folder_names(cache_root, manifest);
+        if let Ok(entries) = fs::read_dir(cache_root) {
+            for entry in entries.flatten() {
+                let Ok(ft) = entry.file_type() else {
+                    continue;
+                };
+                if ft.is_symlink() || !ft.is_dir() {
+                    continue;
+                }
+                let folder_name = entry.file_name().to_string_lossy().to_string();
+                let size = dir_size_bytes(&entry.path());
+                if active_folders.contains(&folder_name) {
+                    active_bytes = active_bytes.saturating_add(size);
+                    active_count += 1;
+                } else {
+                    inactive_bytes = inactive_bytes.saturating_add(size);
+                    inactive_count += 1;
+                }
+            }
+        }
+    }
+
+    FontCacheStats {
+        active_bytes,
+        inactive_bytes,
+        active_count,
+        inactive_count,
+        cache_dir: cache_root.to_string_lossy().to_string(),
+        auto_prune_inactive,
+    }
+}
+
+/// Safely deletes only inactive subdirectories directly inside `cache_root`.
+/// Never touches active fonts listed in `manifest` or external zero-copy folders outside `cache_root`.
+fn prune_inactive_cache_dirs(
+    cache_root: &Path,
+    manifest: &ActivatorManifest,
+) -> PruneCacheResult {
+    let mut freed_bytes = 0u64;
+    let mut removed_folders = 0usize;
+    let mut active_bytes = 0u64;
+    let mut inactive_bytes = 0u64;
+    let mut inactive_count = 0usize;
+
+    if cache_root.is_dir() {
+        let active_folders = collect_active_cache_folder_names(cache_root, manifest);
+        if let Ok(entries) = fs::read_dir(cache_root) {
+            for entry in entries.flatten() {
+                let Ok(ft) = entry.file_type() else {
+                    continue;
+                };
+                if ft.is_symlink() || !ft.is_dir() {
+                    continue;
+                }
+                let folder_name = entry.file_name().to_string_lossy().to_string();
+                let path = entry.path();
+                let size = dir_size_bytes(&path);
+                if active_folders.contains(&folder_name) {
+                    active_bytes = active_bytes.saturating_add(size);
+                } else if fs::remove_dir_all(&path).is_ok() {
+                    freed_bytes = freed_bytes.saturating_add(size);
+                    removed_folders += 1;
+                } else {
+                    inactive_bytes = inactive_bytes.saturating_add(size);
+                    inactive_count += 1;
+                }
+            }
+        }
+    }
+
+    PruneCacheResult {
+        freed_bytes,
+        removed_folders,
+        active_bytes,
+        inactive_bytes,
+        inactive_count,
+    }
+}
+
+fn prune_single_cache_folder_if_unused(
+    cache_root: &Path,
+    manifest: &ActivatorManifest,
+    font_id: &str,
+) {
+    if !cache_root.is_dir() {
+        return;
+    }
+    let active_folders = collect_active_cache_folder_names(cache_root, manifest);
+    let safe_id = sanitize_segment(font_id);
+    if active_folders.contains(&safe_id) {
+        return;
+    }
+    let candidate = cache_root.join(&safe_id);
+    if let Ok(meta) = fs::symlink_metadata(&candidate) {
+        if meta.is_dir() && !meta.file_type().is_symlink() {
+            let _ = fs::remove_dir_all(&candidate);
+        }
+    }
 }
 
 pub fn sanitize_segment(raw: &str) -> String {
@@ -1502,6 +1759,12 @@ pub async fn deactivate_os_font(app: AppHandle, font_id: String) -> Result<Deact
         platform_os::broadcast_font_change();
         save_manifest(&manifest_path, &manifest)?;
 
+        if state.auto_prune_inactive.load(Ordering::Relaxed) {
+            if let Ok(cache_root) = resolve_font_cache_root(&app) {
+                prune_single_cache_folder_if_unused(&cache_root, &manifest, &font_id);
+            }
+        }
+
         Ok(DeactivationResult {
             font_id,
             removed_files: removed,
@@ -2320,6 +2583,14 @@ pub async fn batch_deactivate_os_fonts(
         if removed_entries > 0 {
             platform_os::broadcast_font_change();
             save_manifest(&manifest_path, &manifest)?;
+
+            if state.auto_prune_inactive.load(Ordering::Relaxed) {
+                if let Ok(cache_root) = resolve_font_cache_root(&app) {
+                    for fid in &font_ids {
+                        prune_single_cache_folder_if_unused(&cache_root, &manifest, fid);
+                    }
+                }
+            }
         }
 
         Ok(removed_entries)
@@ -3213,6 +3484,194 @@ pub fn start_watched_folder_poller(app: AppHandle) {
     });
 }
 
+// ============================================================================
+// Disk Cache Reporting, Safe Pruning & Adobe Core Sync Health Check
+// ============================================================================
+
+#[tauri::command]
+pub async fn get_font_cache_stats(app: AppHandle) -> Result<FontCacheStats, String> {
+    tokio::task::spawn_blocking(move || {
+        let state = app.state::<FontActivatorState>();
+        let _guard = state.lock.lock().map_err(|_| "Activator lock poisoned".to_string())?;
+        let manifest_path = resolve_manifest_path(&app)?;
+        let cache_root = resolve_font_cache_root(&app)?;
+        let manifest = load_manifest(&manifest_path);
+        let auto_prune = state.auto_prune_inactive.load(Ordering::Relaxed);
+        Ok(compute_cache_stats(&cache_root, &manifest, auto_prune))
+    })
+    .await
+    .map_err(|e| format!("Failed computing font cache stats: {e}"))?
+}
+
+#[tauri::command]
+pub async fn prune_inactive_font_cache(app: AppHandle) -> Result<PruneCacheResult, String> {
+    tokio::task::spawn_blocking(move || {
+        let state = app.state::<FontActivatorState>();
+        let _guard = state.lock.lock().map_err(|_| "Activator lock poisoned".to_string())?;
+        let manifest_path = resolve_manifest_path(&app)?;
+        let cache_root = resolve_font_cache_root(&app)?;
+        let manifest = load_manifest(&manifest_path);
+        Ok(prune_inactive_cache_dirs(&cache_root, &manifest))
+    })
+    .await
+    .map_err(|e| format!("Failed pruning inactive font cache: {e}"))?
+}
+
+#[tauri::command]
+pub fn set_auto_prune_cache(
+    app: AppHandle,
+    state: tauri::State<'_, FontActivatorState>,
+    enabled: bool,
+) -> Result<bool, String> {
+    state.auto_prune_inactive.store(enabled, Ordering::Relaxed);
+    let settings_path = resolve_cache_settings_path(&app)?;
+    save_cache_settings(
+        &settings_path,
+        &CacheSettings {
+            auto_prune_inactive: enabled,
+        },
+    )?;
+    Ok(enabled)
+}
+
+const ADOBE_ENTITLEMENTS_STALE_HOURS: u64 = 24 * 14;
+
+fn evaluate_adobe_core_sync_health(
+    platform: &str,
+    supported: bool,
+    installed: bool,
+    running: bool,
+    entitlements_found: bool,
+    entitlements_age_hours: Option<u64>,
+    entitlements_empty: bool,
+) -> AdobeCoreSyncHealth {
+    let entitlements_stale = entitlements_found
+        && (entitlements_empty
+            || entitlements_age_hours
+                .map(|hours| hours >= ADOBE_ENTITLEMENTS_STALE_HOURS)
+                .unwrap_or(false));
+
+    let (healthy, message) = if !supported {
+        (true, None)
+    } else if !running {
+        if !installed && !entitlements_found {
+            (
+                false,
+                Some(
+                    "Adobe Creative Cloud Core Sync is not running. Open Creative Cloud to sync Adobe desktop fonts."
+                        .to_string(),
+                ),
+            )
+        } else {
+            (
+                false,
+                Some(
+                    "Adobe Core Sync is stopped — open Creative Cloud to keep Adobe desktop fonts synced."
+                        .to_string(),
+                ),
+            )
+        }
+    } else if entitlements_stale {
+        (
+            false,
+            Some(
+                "Adobe Fonts entitlements look stale — open Creative Cloud to refresh synced desktop fonts."
+                    .to_string(),
+            ),
+        )
+    } else {
+        (true, None)
+    };
+
+    AdobeCoreSyncHealth {
+        platform: platform.to_string(),
+        supported,
+        installed,
+        running,
+        entitlements_found,
+        entitlements_stale,
+        entitlements_age_hours,
+        healthy,
+        message,
+    }
+}
+
+fn check_adobe_core_sync_health_sync() -> AdobeCoreSyncHealth {
+    #[cfg(target_os = "macos")]
+    {
+        let installed = Path::new("/Applications/Utilities/Adobe Sync/CoreSync/Core Sync.app")
+            .exists()
+            || Path::new("/Library/Application Support/Adobe/CoreSync/Core Sync.app").exists();
+
+        let running = std::process::Command::new("pgrep")
+            .args(["-x", "Core Sync"])
+            .output()
+            .map(|o| o.status.success())
+            .unwrap_or(false)
+            || std::process::Command::new("pgrep")
+                .args(["-f", "Core Sync.app/Contents/MacOS/Core Sync"])
+                .output()
+                .map(|o| o.status.success())
+                .unwrap_or(false);
+
+        let mut entitlements_found = false;
+        let mut entitlements_age_hours: Option<u64> = None;
+        let mut entitlements_empty = false;
+
+        if let Some(home) = dirs::home_dir() {
+            let livetype_root = home
+                .join("Library")
+                .join("Application Support")
+                .join("Adobe")
+                .join("CoreSync")
+                .join("plugins")
+                .join("livetype");
+            let candidates = [
+                livetype_root.join(".r").join("entitlements.xml"),
+                livetype_root.join("r").join("entitlements.xml"),
+                livetype_root.join(".c").join("entitlements.xml"),
+                livetype_root.join("c").join("entitlements.xml"),
+            ];
+            for candidate in candidates {
+                if let Ok(meta) = fs::metadata(&candidate) {
+                    if meta.is_file() {
+                        entitlements_found = true;
+                        entitlements_empty = meta.len() == 0;
+                        if let Ok(modified) = meta.modified() {
+                            if let Ok(elapsed) = std::time::SystemTime::now().duration_since(modified) {
+                                entitlements_age_hours = Some(elapsed.as_secs() / 3600);
+                            }
+                        }
+                        break;
+                    }
+                }
+            }
+        }
+
+        evaluate_adobe_core_sync_health(
+            "macos",
+            true,
+            installed,
+            running,
+            entitlements_found,
+            entitlements_age_hours,
+            entitlements_empty,
+        )
+    }
+
+    #[cfg(not(target_os = "macos"))]
+    {
+        evaluate_adobe_core_sync_health(current_platform(), false, false, false, false, None, false)
+    }
+}
+
+#[tauri::command]
+pub async fn get_adobe_core_sync_health() -> Result<AdobeCoreSyncHealth, String> {
+    tokio::task::spawn_blocking(check_adobe_core_sync_health_sync)
+        .await
+        .map_err(|e| format!("Failed checking Adobe Core Sync health: {e}"))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -3365,6 +3824,101 @@ mod tests {
                 PathBuf::from("/fonts/Satoshi/TTF/Satoshi-Variable.ttf"),
             ]
         );
+    }
+
+    #[test]
+    fn computes_and_prunes_only_inactive_cache_folders_safely() {
+        let base = std::env::temp_dir().join(format!("fontainer_cache_prune_test_{}", std::process::id()));
+        let _ = fs::remove_dir_all(&base);
+        let cache_root = base.join("font-cache");
+        let external_dir = base.join("external-zero-copy");
+        let active_dir = cache_root.join("gf-inter");
+        let inactive_dir_a = cache_root.join("gf-roboto");
+        let inactive_dir_b = cache_root.join("fs-satoshi");
+
+        fs::create_dir_all(&active_dir).unwrap();
+        fs::create_dir_all(&inactive_dir_a).unwrap();
+        fs::create_dir_all(&inactive_dir_b).unwrap();
+        fs::create_dir_all(&external_dir).unwrap();
+
+        let active_file = active_dir.join("w400_normal_0.ttf");
+        let external_file = external_dir.join("CustomFont-Regular.ttf");
+        fs::write(&active_file, vec![1u8; 1024]).unwrap();
+        fs::write(inactive_dir_a.join("w400_normal_0.ttf"), vec![2u8; 2048]).unwrap();
+        fs::write(inactive_dir_b.join("Satoshi-Variable.ttf"), vec![3u8; 4096]).unwrap();
+        fs::write(&external_file, vec![4u8; 512]).unwrap();
+
+        let mut entries = HashMap::new();
+        entries.insert(
+            "gf-inter".to_string(),
+            ManifestFontEntry {
+                font_id: "gf-inter".to_string(),
+                display_name: "Inter".to_string(),
+                source: "google".to_string(),
+                temporary: false,
+                files: vec![InstalledFontFile {
+                    file_name: "w400_normal_0.ttf".to_string(),
+                    installed_path: active_file.to_string_lossy().to_string(),
+                    registry_name: None,
+                    external_in_place: true,
+                }],
+            },
+        );
+        entries.insert(
+            "localzc-custom".to_string(),
+            ManifestFontEntry {
+                font_id: "localzc-custom".to_string(),
+                display_name: "CustomFont".to_string(),
+                source: "local-drive".to_string(),
+                temporary: false,
+                files: vec![InstalledFontFile {
+                    file_name: "CustomFont-Regular.ttf".to_string(),
+                    installed_path: external_file.to_string_lossy().to_string(),
+                    registry_name: None,
+                    external_in_place: true,
+                }],
+            },
+        );
+        let manifest = ActivatorManifest { version: 1, entries };
+
+        let stats = compute_cache_stats(&cache_root, &manifest, true);
+        assert_eq!(stats.active_count, 1);
+        assert_eq!(stats.active_bytes, 1024);
+        assert_eq!(stats.inactive_count, 2);
+        assert_eq!(stats.inactive_bytes, 6144);
+        assert!(stats.auto_prune_inactive);
+
+        let pruned = prune_inactive_cache_dirs(&cache_root, &manifest);
+        assert_eq!(pruned.removed_folders, 2);
+        assert_eq!(pruned.freed_bytes, 6144);
+        assert_eq!(pruned.active_bytes, 1024);
+        assert_eq!(pruned.inactive_bytes, 0);
+        assert_eq!(pruned.inactive_count, 0);
+        assert!(active_file.exists(), "Active manifest font must never be deleted");
+        assert!(external_file.exists(), "External zero-copy font must never be deleted");
+        assert!(!inactive_dir_a.exists());
+        assert!(!inactive_dir_b.exists());
+
+        let _ = fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn evaluates_adobe_core_sync_health_states() {
+        let stopped = evaluate_adobe_core_sync_health("macos", true, true, false, true, Some(2), false);
+        assert!(!stopped.healthy);
+        assert!(stopped.message.unwrap().contains("Core Sync is stopped"));
+
+        let stale = evaluate_adobe_core_sync_health("macos", true, true, true, true, Some(400), false);
+        assert!(!stale.healthy);
+        assert!(stale.entitlements_stale);
+
+        let ok = evaluate_adobe_core_sync_health("macos", true, true, true, true, Some(12), false);
+        assert!(ok.healthy);
+        assert!(ok.message.is_none());
+
+        let non_mac = evaluate_adobe_core_sync_health("windows", false, false, false, false, None, false);
+        assert!(non_mac.healthy);
+        assert!(!non_mac.supported);
     }
 
     #[test]

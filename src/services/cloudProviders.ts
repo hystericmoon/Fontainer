@@ -1,5 +1,6 @@
 import type { FontClassification, FontFamily, FontStyleVariant } from '../types/font';
-import { ensureAdobeKitStylesheet, parseAndLoadFontBuffer } from '../utils/fontLoader';
+import { readCachedCatalog, writeCachedCatalog } from '../utils/catalogCache';
+import { ensureAdobeKitStylesheet } from '../utils/fontLoader';
 import { resolveApiUrl } from '../utils/apiUrl';
 import { makeDriveFontId } from './desktopFontActivator';
 
@@ -86,6 +87,50 @@ function parseGoogleVariants(familySlug: string, familyName: string, variants: s
   return list.sort((a, b) => a.weight - b.weight || Number(a.italic) - Number(b.italic));
 }
 
+export async function getCachedGoogleFonts(): Promise<{
+  total: number;
+  source: string;
+  updatedAt: number;
+  fonts: FontFamily[];
+} | null> {
+  const cached = await readCachedCatalog('google');
+  if (!cached) return null;
+  return {
+    total: cached.total,
+    source: cached.source || 'cache',
+    updatedAt: cached.updatedAt,
+    fonts: cached.fonts,
+  };
+}
+
+export async function getCachedFontshareFonts(): Promise<{
+  total: number;
+  updatedAt: number;
+  fonts: FontFamily[];
+} | null> {
+  const cached = await readCachedCatalog('fontshare');
+  if (!cached) return null;
+  return {
+    total: cached.total,
+    updatedAt: cached.updatedAt,
+    fonts: cached.fonts,
+  };
+}
+
+export async function getCachedIndieFoundries(): Promise<{
+  total: number;
+  updatedAt: number;
+  fonts: FontFamily[];
+} | null> {
+  const cached = await readCachedCatalog('indie');
+  if (!cached) return null;
+  return {
+    total: cached.total,
+    updatedAt: cached.updatedAt,
+    fonts: cached.fonts,
+  };
+}
+
 /** 1. Fetch LIVE Google Fonts Directory (1,700+ real families via /api/google-fonts) */
 export async function fetchLiveGoogleFonts(
   libraryId: string,
@@ -165,7 +210,9 @@ export async function fetchLiveGoogleFonts(
     };
   });
 
-  return { total: data.total, source: data.source, fonts };
+  const result = { total: data.total, source: data.source, fonts };
+  void writeCachedCatalog('google', result);
+  return result;
 }
 
 /** 1b. Fetch LIVE Fontshare Directory (100+ free commercial designer fonts by ITF) */
@@ -270,7 +317,9 @@ export async function fetchLiveFontshareFonts(
     };
   });
 
-  return { total: data.total || fonts.length, fonts };
+  const result = { total: data.total || fonts.length, fonts };
+  void writeCachedCatalog('fontshare', result);
+  return result;
 }
 
 /** 1c. Fetch LIVE Indie Foundries (Collletttivo, Open Foundry, UNCUT — SIL OFL 1.1) */
@@ -364,7 +413,9 @@ export async function fetchLiveIndieFoundries(): Promise<{ total: number; fonts:
     };
   });
 
-  return { total: data.total || fonts.length, fonts };
+  const result = { total: data.total || fonts.length, fonts };
+  void writeCachedCatalog('indie', result);
+  return result;
 }
 
 /** 1d. Import ANY open-source GitHub font repository (from UNCUT, Collletttivo, Open Foundry, etc.) */
@@ -812,6 +863,7 @@ export async function downloadGoogleDriveFont(
     throw new Error(`Failed to download ${file.name} from Google Drive (HTTP ${resp.status})`);
   }
   const buf = await resp.arrayBuffer();
+  const { parseAndLoadFontBuffer } = await import('../utils/fontParser');
   return parseAndLoadFontBuffer(buf, file.name, libraryId, {
     id: makeDriveFontId(file.id),
     driveFileId: file.id,

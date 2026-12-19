@@ -3,6 +3,7 @@ import {
   deleteDoc,
   doc,
   getDoc,
+  getFirestore,
   onSnapshot,
   query,
   serverTimestamp,
@@ -12,7 +13,14 @@ import {
   writeBatch,
 } from 'firebase/firestore';
 import type { AdobeKitRecord, FontLibrary, FontList, SmartList, ThemeMode } from '../types/font';
-import { db, handleFirestoreError, OperationType } from './firebase';
+import {
+  firebaseApp,
+  firestoreDatabaseId,
+  handleFirestoreError,
+  OperationType,
+} from './firebase';
+
+export const db = getFirestore(firebaseApp, firestoreDatabaseId);
 
 const VALID_ID_RE = /^[a-zA-Z0-9_-]{1,128}$/;
 

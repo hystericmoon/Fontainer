@@ -96,3 +96,16 @@ input[type='range'].mac-slider::-webkit-slider-thumb:hover {
   background: #e5e5ea;
   border-color: rgba(255, 255, 255, 0.25);
 }
+
+/* Smooth 60/120fps scrolling containment for large font catalogs */
+.font-row-cv {
+  content-visibility: auto;
+  contain-intrinsic-size: auto 108px;
+  contain: layout style;
+}
+
+.font-card-cv {
+  content-visibility: auto;
+  contain-intrinsic-size: auto 216px;
+  contain: layout style;
+}

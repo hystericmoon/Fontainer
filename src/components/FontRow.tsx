@@ -23,6 +23,7 @@ import {
   ensureGoogleFontLoaded,
   ensureRemoteFontLoaded,
 } from '../utils/fontLoader';
+import { observeFontPreview } from '../utils/fontPreviewScheduler';
 
 interface FontRowProps {
   font: FontFamily;
@@ -67,43 +68,45 @@ const FontRowComponent: React.FC<FontRowProps> = ({
 }) => {
   const [listMenuOpen, setListMenuOpen] = useState(false);
   const rowRef = useRef<HTMLElement | null>(null);
+  const fontRef = useRef(font);
+  fontRef.current = font;
 
   useEffect(() => {
+    const el = rowRef.current;
     const loadFace = () => {
-      if (font.adobeKitId) {
-        ensureAdobeKitStylesheet(font.adobeKitId);
-      } else if (font.fontshareSlug) {
-        ensureFontshareFontLoaded(font.fontshareSlug, font.styles);
-      } else if (font.remotePreviewUrl) {
-        void ensureRemoteFontLoaded(font.name, font.remotePreviewUrl);
-      } else if (font.isCustomUpload) {
-        void ensureCustomFontLoaded(font.id, font.name);
-      } else if (font.libraryId === 'lib-google') {
+      const f = fontRef.current;
+      if (f.adobeKitId) {
+        ensureAdobeKitStylesheet(f.adobeKitId);
+      } else if (f.fontshareSlug) {
+        ensureFontshareFontLoaded(f.fontshareSlug, f.styles);
+      } else if (f.remotePreviewUrl) {
+        void ensureRemoteFontLoaded(f.name, f.remotePreviewUrl);
+      } else if (f.isCustomUpload) {
+        void ensureCustomFontLoaded(f.id, f.name);
+      } else if (f.libraryId === 'lib-google') {
         ensureGoogleFontLoaded(
-          font.name,
-          font.styles,
-          font.isVariable && font.openTypeFeatures.includes('wght'),
+          f.name,
+          f.styles,
+          f.isVariable && f.openTypeFeatures.includes('wght'),
         );
       }
     };
 
-    const el = rowRef.current;
-    if (!el || typeof IntersectionObserver === 'undefined') {
+    if (!el) {
       loadFace();
       return;
     }
-    const observer = new IntersectionObserver(
-      (entries) => {
-        if (entries.some((entry) => entry.isIntersecting)) {
-          loadFace();
-          observer.disconnect();
-        }
-      },
-      { rootMargin: '240px 0px' },
-    );
-    observer.observe(el);
-    return () => observer.disconnect();
-  }, [font.adobeKitId, font.isCustomUpload, font.libraryId, font.name, font.styles]);
+    return observeFontPreview(el, loadFace);
+  }, [
+    font.id,
+    font.name,
+    font.adobeKitId,
+    font.fontshareSlug,
+    font.remotePreviewUrl,
+    font.isCustomUpload,
+    font.libraryId,
+    font.isVariable,
+  ]);
 
   const featureSettings = buildOpenTypeFeatureSettings(preview.openType);
   const specimenText = preview.text.trim() || font.name;
@@ -137,16 +140,12 @@ const FontRowComponent: React.FC<FontRowProps> = ({
         e.dataTransfer.effectAllowed = 'copy';
       }}
       data-testid={`font-row-${font.id}`}
-      className={`group border-b border-[var(--color-border)] transition-colors ${
+      className={`font-row-cv group border-b border-[var(--color-border)] transition-colors ${
         selected
           ? 'bg-black/[0.04] dark:bg-white/[0.06]'
           : 'hover:bg-black/[0.02] dark:hover:bg-white/[0.03]'
       }`}
-      style={{
-        backgroundColor: preview.backgroundColor || undefined,
-        contentVisibility: 'auto',
-        containIntrinsicSize: 'auto 104px',
-      }}
+      style={preview.backgroundColor ? { backgroundColor: preview.backgroundColor } : undefined}
     >
       {/* Row Header Bar */}
       <div className="px-4 pt-3 pb-1 flex items-center justify-between gap-3">

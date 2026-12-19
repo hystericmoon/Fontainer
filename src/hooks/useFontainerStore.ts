@@ -14,6 +14,9 @@ import {
   fetchLiveFontshareFonts,
   fetchLiveGoogleFonts,
   fetchLiveIndieFoundries,
+  getCachedFontshareFonts,
+  getCachedGoogleFonts,
+  getCachedIndieFoundries,
   groupDriveFilesIntoFamilies,
   importGitHubFontRepo,
   listGoogleDriveFonts,
@@ -33,16 +36,22 @@ import {
   deactivateOsFont,
   detectLocalGoogleDriveFolders,
   extractDriveFileId,
+  getAdobeCoreSyncHealth,
+  getFontCacheStats,
   getOsFontStatus,
   isTauriDesktop,
   listWatchedFolders,
   openOsFontsFolder,
+  pruneInactiveFontCache,
+  setAutoPruneCache,
   setSessionOnlyMode,
   subscribeBatchProgress,
   unwatchLocalFolder,
   watchLocalFolder,
+  type AdobeCoreSyncHealth,
   type DetectedLocalDriveFolder,
   type DriveBatchFontItem,
+  type FontCacheStats,
   type FontshareBatchFontItem,
 } from '../services/desktopFontActivator';
 import {
@@ -52,23 +61,15 @@ import {
   signOutGoogle,
   subscribeAuth,
 } from '../services/firebase';
-import {
-  clearFirestoreKnownCache,
-  type CloudFontMeta,
-  deleteAdobeKitDoc,
-  deleteFontListDoc,
-  deleteLibraryDoc,
-  deleteSmartListDoc,
-  ensureUserWorkspace,
-  saveAdobeKitDoc,
-  saveFontListDoc,
-  saveFontMetaBatch,
-  saveFontMetaDoc,
-  saveLibraryDoc,
-  saveSmartListDoc,
-  saveUserWorkspacePatch,
-  subscribeUserWorkspace,
-} from '../services/firestoreSync';
+import type { CloudFontMeta } from '../services/firestoreSync';
+
+let firestoreSyncModulePromise: Promise<typeof import('../services/firestoreSync')> | null = null;
+function loadFirestoreSync() {
+  if (!firestoreSyncModulePromise) {
+    firestoreSyncModulePromise = import('../services/firestoreSync');
+  }
+  return firestoreSyncModulePromise;
+}
 import type {
   AdobeKitRecord,
   FilterState,
@@ -82,6 +83,7 @@ import type {
   ThemeMode,
   ViewMode,
 } from '../types/font';
+import { clearCatalogCache } from '../utils/catalogCache';
 import {
   applyFontFilters,
   DEFAULT_FILTER_STATE,
@@ -92,10 +94,7 @@ import {
 import {
   deleteStoredFontBuffer,
   getStoredFontBuffer,
-  importLocalFontFile,
   restoreUploadedFonts,
-  scanLocalDirectoryFonts,
-  scanSystemLocalFonts,
 } from '../utils/fontLoader';
 
 const STORAGE_KEY = 'fontainer-prod-v2';
@@ -183,6 +182,9 @@ export function useFontainerStore() {
   const [localDriveFolders, setLocalDriveFolders] = useState<DetectedLocalDriveFolder[]>([]);
   const [watchedFolders, setWatchedFolders] = useState<string[]>([]);
   const [sessionOnlyMode, setSessionOnlyModeState] = useState(false);
+  const [fontCacheStats, setFontCacheStats] = useState<FontCacheStats | null>(null);
+  const [cacheBusy, setCacheBusy] = useState(false);
+  const [adobeCoreSyncHealth, setAdobeCoreSyncHealth] = useState<AdobeCoreSyncHealth | null>(null);
   const [bulkProgress, setBulkProgress] = useState<{
     label: string;
     completed: number;
@@ -258,7 +260,9 @@ export function useFontainerStore() {
     const wsPatch = pendingWorkspacePatchRef.current;
     if (uid && (wsPatch.previewText !== undefined || wsPatch.previewFontSize !== undefined)) {
       pendingWorkspacePatchRef.current = {};
-      void saveUserWorkspacePatch(uid, wsPatch).catch(() => {});
+      void loadFirestoreSync()
+        .then((fs) => fs.saveUserWorkspacePatch(uid, wsPatch))
+        .catch(() => {});
     } else {
       pendingWorkspacePatchRef.current = {};
     }
@@ -271,7 +275,9 @@ export function useFontainerStore() {
     if (uid && pendingNotesRef.current.size > 0) {
       const items = Array.from(pendingNotesRef.current.values());
       pendingNotesRef.current.clear();
-      void saveFontMetaBatch(uid, items).catch(() => {});
+      void loadFirestoreSync()
+        .then((fs) => fs.saveFontMetaBatch(uid, items))
+        .catch(() => {});
     } else {
       pendingNotesRef.current.clear();
     }
@@ -301,32 +307,35 @@ export function useFontainerStore() {
     void restoreUploadedFonts();
   }, []);
 
-  // Load REAL Live Google Fonts Directory on startup
-  const refreshGoogleFonts = useCallback(async (silent = false) => {
-    setGoogleLoading(true);
-    setGoogleError(null);
-    try {
-      const res = await fetchLiveGoogleFonts('lib-google', 2000);
-      setGoogleFonts(res.fonts);
-      setGoogleTotal(res.total);
-      setLibraries((prev) =>
-        prev.map((l) => (l.id === 'lib-google' ? { ...l, syncedAt: new Date().toISOString() } : l)),
-      );
-      if (!silent) {
-        showToast(`Synced ${res.fonts.length.toLocaleString()} live Google Fonts`);
+  // Load REAL Live Google Fonts Directory (stale-while-revalidate over local catalog cache)
+  const refreshGoogleFonts = useCallback(
+    async (silent = false) => {
+      if (googleFontsRef.current.length === 0) {
+        setGoogleLoading(true);
       }
-    } catch (err) {
-      const msg = err instanceof Error ? err.message : 'Unable to reach Google Fonts';
-      setGoogleError(msg);
-      if (!silent) showToast(msg);
-    } finally {
-      setGoogleLoading(false);
-    }
-  }, [showToast]);
-
-  useEffect(() => {
-    void refreshGoogleFonts(true);
-  }, [refreshGoogleFonts]);
+      setGoogleError(null);
+      try {
+        const res = await fetchLiveGoogleFonts('lib-google', 2000);
+        setGoogleFonts(res.fonts);
+        setGoogleTotal(res.total);
+        setLibraries((prev) =>
+          prev.map((l) => (l.id === 'lib-google' ? { ...l, syncedAt: new Date().toISOString() } : l)),
+        );
+        if (!silent) {
+          showToast(`Synced ${res.fonts.length.toLocaleString()} live Google Fonts`);
+        }
+      } catch (err) {
+        const msg = err instanceof Error ? err.message : 'Unable to reach Google Fonts';
+        if (googleFontsRef.current.length === 0) {
+          setGoogleError(msg);
+        }
+        if (!silent) showToast(msg);
+      } finally {
+        setGoogleLoading(false);
+      }
+    },
+    [showToast],
+  );
 
   // Load REAL Live Fontshare Directory (100+ free commercial designer fonts)
   const refreshFontshareFonts = useCallback(
@@ -350,10 +359,6 @@ export function useFontainerStore() {
     },
     [showToast],
   );
-
-  useEffect(() => {
-    void refreshFontshareFonts(true);
-  }, [refreshFontshareFonts]);
 
   // Load REAL Live Indie Foundries (Collletttivo, Open Foundry, UNCUT — SIL OFL 1.1)
   const refreshIndieFoundries = useCallback(
@@ -381,9 +386,44 @@ export function useFontainerStore() {
     [showToast],
   );
 
+  // Instant Startup Catalog Hydration (<50ms from IndexedDB/localStorage) + silent background refresh
   useEffect(() => {
-    void refreshIndieFoundries(true);
-  }, [refreshIndieFoundries]);
+    let active = true;
+
+    void Promise.all([
+      getCachedGoogleFonts(),
+      getCachedFontshareFonts(),
+      getCachedIndieFoundries(),
+    ])
+      .then(([cachedGoogle, cachedFontshare, cachedIndie]) => {
+        if (!active) return;
+        if (cachedGoogle && cachedGoogle.fonts.length > 0 && googleFontsRef.current.length === 0) {
+          setGoogleFonts(cachedGoogle.fonts);
+          setGoogleTotal(cachedGoogle.total);
+          setGoogleLoading(false);
+        }
+        if (
+          cachedFontshare &&
+          cachedFontshare.fonts.length > 0 &&
+          fontshareFontsRef.current.length === 0
+        ) {
+          setFontshareFonts(cachedFontshare.fonts);
+        }
+        if (cachedIndie && cachedIndie.fonts.length > 0 && indieFontsRef.current.length === 0) {
+          setIndieFonts(cachedIndie.fonts);
+        }
+      })
+      .finally(() => {
+        if (!active) return;
+        void refreshGoogleFonts(true);
+        void refreshFontshareFonts(true);
+        void refreshIndieFoundries(true);
+      });
+
+    return () => {
+      active = false;
+    };
+  }, [refreshGoogleFonts, refreshFontshareFonts, refreshIndieFoundries]);
 
   // Hydrate any persisted Adobe Fonts Web Project kits live
   useEffect(() => {
@@ -421,7 +461,9 @@ export function useFontainerStore() {
     let unsub: (() => void) | null = null;
 
     void (async () => {
-      await ensureUserWorkspace(user.uid, {
+      const fs = await loadFirestoreSync();
+      if (!active) return;
+      await fs.ensureUserWorkspace(user.uid, {
         displayName: user.displayName,
         theme,
         previewText: preview.text,
@@ -430,7 +472,7 @@ export function useFontainerStore() {
       });
       if (!active) return;
 
-      unsub = subscribeUserWorkspace(user.uid, {
+      unsub = fs.subscribeUserWorkspace(user.uid, {
         onWorkspace: (ws) => {
           if (ws.theme) setTheme(ws.theme);
           // Avoid overwriting in-progress local typing / slider drag while a debounced save is pending
@@ -595,7 +637,10 @@ export function useFontainerStore() {
 
   const handleSignOut = useCallback(async () => {
     flushPendingCloudWrites();
-    clearFirestoreKnownCache(user?.uid);
+    if (firestoreSyncModulePromise) {
+      const fs = await firestoreSyncModulePromise;
+      fs.clearFirestoreKnownCache(user?.uid);
+    }
     await signOutGoogle();
     setUser(null);
     setHasDriveToken(false);
@@ -709,7 +754,7 @@ export function useFontainerStore() {
         };
         const next = updater(cur, base);
         if (user) {
-          void saveFontMetaDoc(user.uid, next);
+          void loadFirestoreSync().then((fs) => fs.saveFontMetaDoc(user.uid, next));
         }
         return { ...prev, [fontId]: next };
       });
@@ -815,7 +860,7 @@ export function useFontainerStore() {
         });
 
         if (user) {
-          void saveFontMetaBatch(user.uid, updatedBatch);
+          void loadFirestoreSync().then((fs) => fs.saveFontMetaBatch(user.uid, updatedBatch));
         }
       }
 
@@ -887,7 +932,8 @@ export function useFontainerStore() {
             const latest = pendingNotesRef.current.get(fontId);
             pendingNotesRef.current.delete(fontId);
             if (latest && userRef.current) {
-              void saveFontMetaDoc(userRef.current.uid, latest);
+              const uid = userRef.current.uid;
+              void loadFirestoreSync().then((fs) => fs.saveFontMetaDoc(uid, latest));
             }
           }, 600);
           notesTimersRef.current.set(fontId, timer);
@@ -905,7 +951,9 @@ export function useFontainerStore() {
       setFontLists((prev) =>
         prev.map((l) => {
           const next = { ...l, fontIds: l.fontIds.filter((id) => id !== fontId) };
-          if (user && next.fontIds.length !== l.fontIds.length) void saveFontListDoc(user.uid, next);
+          if (user && next.fontIds.length !== l.fontIds.length) {
+            void loadFirestoreSync().then((fs) => fs.saveFontListDoc(user.uid, next));
+          }
           return next;
         }),
       );
@@ -924,7 +972,7 @@ export function useFontainerStore() {
       if (existingMeta?.activated) {
         const deactivatedMeta: CloudFontMeta = { ...existingMeta, activated: false };
         setFontMeta((prev) => ({ ...prev, [fontId]: deactivatedMeta }));
-        if (user) void saveFontMetaDoc(user.uid, deactivatedMeta);
+        if (user) void loadFirestoreSync().then((fs) => fs.saveFontMetaDoc(user.uid, deactivatedMeta));
       }
       showToast('Removed font family');
     },
@@ -940,7 +988,9 @@ export function useFontainerStore() {
       setFontLists((prev) =>
         prev.map((l) => {
           const next = { ...l, fontIds: l.fontIds.filter((id) => !idSet.has(id)) };
-          if (user && next.fontIds.length !== l.fontIds.length) void saveFontListDoc(user.uid, next);
+          if (user && next.fontIds.length !== l.fontIds.length) {
+            void loadFirestoreSync().then((fs) => fs.saveFontListDoc(user.uid, next));
+          }
           return next;
         }),
       );
@@ -962,7 +1012,9 @@ export function useFontainerStore() {
         if (existingMeta?.activated) {
           const deactivatedMeta: CloudFontMeta = { ...existingMeta, activated: false };
           metaUpdates[fontId] = deactivatedMeta;
-          if (user) void saveFontMetaDoc(user.uid, deactivatedMeta);
+          if (user) {
+            void loadFirestoreSync().then((fs) => fs.saveFontMetaDoc(user.uid, deactivatedMeta));
+          }
         }
       }
       if (Object.keys(metaUpdates).length > 0) {
@@ -986,7 +1038,7 @@ export function useFontainerStore() {
         createdAt: new Date().toISOString(),
       };
       setFontLists((prev) => [...prev, newList]);
-      if (user) void saveFontListDoc(user.uid, newList);
+      if (user) void loadFirestoreSync().then((fs) => fs.saveFontListDoc(user.uid, newList));
       navigate({ type: 'list', id: newList.id });
       showToast(`Created Font List "${trimmed}"`);
     },
@@ -996,7 +1048,7 @@ export function useFontainerStore() {
   const deleteFontList = useCallback(
     (listId: string) => {
       setFontLists((prev) => prev.filter((l) => l.id !== listId));
-      if (user) void deleteFontListDoc(user.uid, listId);
+      if (user) void loadFirestoreSync().then((fs) => fs.deleteFontListDoc(user.uid, listId));
       if (destination.type === 'list' && destination.id === listId) {
         navigate({ type: 'all' });
       }
@@ -1012,7 +1064,7 @@ export function useFontainerStore() {
           if (l.id !== listId) return l;
           const merged = Array.from(new Set([...l.fontIds, ...ids]));
           const next = { ...l, fontIds: merged };
-          if (user) void saveFontListDoc(user.uid, next);
+          if (user) void loadFirestoreSync().then((fs) => fs.saveFontListDoc(user.uid, next));
           return next;
         }),
       );
@@ -1188,7 +1240,7 @@ export function useFontainerStore() {
     (smart: Omit<SmartList, 'id'>) => {
       const created: SmartList = { ...smart, id: `smart-${Date.now()}` };
       setSmartLists((prev) => [...prev, created]);
-      if (user) void saveSmartListDoc(user.uid, created);
+      if (user) void loadFirestoreSync().then((fs) => fs.saveSmartListDoc(user.uid, created));
       navigate({ type: 'smart', id: created.id });
       showToast(`Created Smart List "${created.name}"`);
     },
@@ -1198,7 +1250,7 @@ export function useFontainerStore() {
   const deleteSmartList = useCallback(
     (smartId: string) => {
       setSmartLists((prev) => prev.filter((s) => s.id !== smartId));
-      if (user) void deleteSmartListDoc(user.uid, smartId);
+      if (user) void loadFirestoreSync().then((fs) => fs.deleteSmartListDoc(user.uid, smartId));
       if (destination.type === 'smart' && destination.id === smartId) {
         navigate({ type: 'all' });
       }
@@ -1226,7 +1278,7 @@ export function useFontainerStore() {
         'lib-local',
       ]);
       if (user && !builtInIds.has(lib.id)) {
-        void saveLibraryDoc(user.uid, lib);
+        void loadFirestoreSync().then((fs) => fs.saveLibraryDoc(user.uid, lib));
       }
     },
     [user],
@@ -1278,7 +1330,7 @@ export function useFontainerStore() {
       hydratedKitsRef.current.add(res.kitId);
       setAdobeKits((prev) => [...prev.filter((k) => k.kitId !== res.kitId), kitRec]);
       setAdobeFonts((prev) => [...fixedFonts, ...prev.filter((f) => f.adobeKitId !== res.kitId)]);
-      if (user) void saveAdobeKitDoc(user.uid, kitRec);
+      if (user) void loadFirestoreSync().then((fs) => fs.saveAdobeKitDoc(user.uid, kitRec));
 
       navigate({ type: 'library', id: libId });
       showToast(`Connected Adobe Fonts project "${res.kitId}" (${fixedFonts.length} families)`);
@@ -1295,8 +1347,10 @@ export function useFontainerStore() {
       setAdobeFonts((prev) => prev.filter((f) => f.adobeKitId !== kitId));
       setLibraries((prev) => prev.filter((l) => l.id !== libId));
       if (user) {
-        void deleteAdobeKitDoc(user.uid, kitId);
-        void deleteLibraryDoc(user.uid, libId);
+        void loadFirestoreSync().then((fs) => {
+          void fs.deleteAdobeKitDoc(user.uid, kitId);
+          void fs.deleteLibraryDoc(user.uid, libId);
+        });
       }
       if (destination.type === 'library' && destination.id === libId) {
         navigate({ type: 'all' });
@@ -1350,7 +1404,7 @@ export function useFontainerStore() {
           return next;
         });
         if (user) {
-          void saveFontMetaBatch(user.uid, metaBatch);
+          void loadFirestoreSync().then((fs) => fs.saveFontMetaBatch(user.uid, metaBatch));
         }
 
         if (groupedFamilies.length > 0) {
@@ -1455,7 +1509,7 @@ export function useFontainerStore() {
           return next;
         });
         if (user) {
-          void saveFontMetaBatch(user.uid, metaBatch);
+          void loadFirestoreSync().then((fs) => fs.saveFontMetaBatch(user.uid, metaBatch));
         }
         setSelectedFontId(allImported[0].id);
         navigate({ type: 'library', id: libId });
@@ -1578,9 +1632,10 @@ export function useFontainerStore() {
     [ensureLibraryExists, isDesktop, navigate, showToast],
   );
 
-  // REAL Local Mac / OS System Fonts Scan (queryLocalFonts)
+  // REAL Local Mac / OS System Fonts Scan (queryLocalFonts — lazy-loads fontParser)
   const scanSystemFonts = useCallback(async () => {
     const libId = 'lib-system-os';
+    const { scanSystemLocalFonts } = await import('../utils/fontParser');
     const detected = await scanSystemLocalFonts(libId);
     ensureLibraryExists({
       id: libId,
@@ -1597,10 +1652,11 @@ export function useFontainerStore() {
     return detected.length;
   }, [ensureLibraryExists, navigate, showToast]);
 
-  // REAL Folder Scan (iCloud Drive, Box Drive, ~/Library/Fonts)
+  // REAL Folder Scan (iCloud Drive, Box Drive, ~/Library/Fonts — lazy-loads fontParser + opentype.js)
   const connectLocalFolder = useCallback(
     async (provider: LibraryProvider, label: string) => {
       const libId = `lib-${provider}-${Date.now()}`;
+      const { scanLocalDirectoryFonts } = await import('../utils/fontParser');
       const { folderName, fonts: scanned } = await scanLocalDirectoryFonts(libId, label);
       ensureLibraryExists({
         id: libId,
@@ -1685,7 +1741,7 @@ export function useFontainerStore() {
           notes: curMeta?.notes || existingIndie.notes,
         };
         setFontMeta((prev) => ({ ...prev, [existingIndie.id]: nextMeta }));
-        if (user) void saveFontMetaDoc(user.uid, nextMeta);
+        if (user) void loadFirestoreSync().then((fs) => fs.saveFontMetaDoc(user.uid, nextMeta));
         setSelectedFontId(existingIndie.id);
         navigate({ type: 'library', id: existingIndie.libraryId });
         showToast(`"${existingIndie.name}" is already in ${existingIndie.foundry} — activated it for you`);
@@ -1707,7 +1763,7 @@ export function useFontainerStore() {
       };
       setFontMeta((prev) => ({ ...prev, [family.id]: nextMeta }));
       if (user) {
-        void saveFontMetaDoc(user.uid, nextMeta);
+        void loadFirestoreSync().then((fs) => fs.saveFontMetaDoc(user.uid, nextMeta));
       }
       setSelectedFontId(family.id);
       navigate({ type: 'library', id: targetLibId });
@@ -1723,6 +1779,7 @@ export function useFontainerStore() {
         showToast('Select .ttf, .otf, .woff, or .woff2 font files');
         return 0;
       }
+      const { importLocalFontFile } = await import('../utils/fontParser');
       const imported: FontFamily[] = [];
       for (const file of fileArray) {
         try {
@@ -1754,7 +1811,9 @@ export function useFontainerStore() {
           showToast('Compare supports up to 6 fonts at once');
           return prev;
         }
-        if (user) void saveUserWorkspacePatch(user.uid, { compareIds: next });
+        if (user) {
+          void loadFirestoreSync().then((fs) => fs.saveUserWorkspacePatch(user.uid, { compareIds: next }));
+        }
         return next;
       });
     },
@@ -1766,7 +1825,11 @@ export function useFontainerStore() {
       const pair = Array.from(new Set([primaryFontId, secondaryFontId]));
       setCompareIds((prev) => {
         const merged = Array.from(new Set([...pair, ...prev])).slice(0, 6);
-        if (user) void saveUserWorkspacePatch(user.uid, { compareIds: merged });
+        if (user) {
+          void loadFirestoreSync().then((fs) =>
+            fs.saveUserWorkspacePatch(user.uid, { compareIds: merged }),
+          );
+        }
         return merged;
       });
       setViewMode('compare');
@@ -1810,7 +1873,8 @@ export function useFontainerStore() {
               userRef.current &&
               (pending.previewText !== undefined || pending.previewFontSize !== undefined)
             ) {
-              void saveUserWorkspacePatch(userRef.current.uid, pending);
+              const uid = userRef.current.uid;
+              void loadFirestoreSync().then((fs) => fs.saveUserWorkspacePatch(uid, pending));
             }
           }, 600);
         }
@@ -1851,7 +1915,9 @@ export function useFontainerStore() {
   const handleSetTheme = useCallback(
     (nextTheme: ThemeMode) => {
       setTheme(nextTheme);
-      if (user) void saveUserWorkspacePatch(user.uid, { theme: nextTheme });
+      if (user) {
+        void loadFirestoreSync().then((fs) => fs.saveUserWorkspacePatch(user.uid, { theme: nextTheme }));
+      }
     },
     [user],
   );
@@ -1869,6 +1935,7 @@ export function useFontainerStore() {
     setFilters(DEFAULT_FILTER_STATE);
     setDestinationState({ type: 'all' });
     window.localStorage.removeItem(STORAGE_KEY);
+    void clearCatalogCache();
     showToast('Cleared local workspace cache');
   }, [showToast]);
 
@@ -1932,7 +1999,86 @@ export function useFontainerStore() {
     [isDesktop, showToast],
   );
 
-  // Load current OS font activator status + detect local Google Drive Desktop folders + subscribe to batch progress
+  const refreshFontCacheStats = useCallback(async () => {
+    if (!isDesktop) return null;
+    try {
+      const stats = await getFontCacheStats();
+      if (stats) setFontCacheStats(stats);
+      return stats;
+    } catch {
+      return null;
+    }
+  }, [isDesktop]);
+
+  const pruneInactiveCache = useCallback(async () => {
+    if (!isDesktop || cacheBusy) return null;
+    setCacheBusy(true);
+    try {
+      const res = await pruneInactiveFontCache();
+      if (res) {
+        setFontCacheStats((prev) =>
+          prev
+            ? {
+                ...prev,
+                activeBytes: res.activeBytes,
+                inactiveBytes: res.inactiveBytes,
+                inactiveCount: res.inactiveCount,
+              }
+            : null,
+        );
+        void refreshFontCacheStats();
+        const freedMb = res.freedBytes / (1024 * 1024);
+        const formatted =
+          freedMb >= 1024
+            ? `${(freedMb / 1024).toFixed(2)} GB`
+            : `${Math.max(0.1, freedMb).toFixed(1)} MB`;
+        showToast(
+          res.removedFolders > 0
+            ? `Freed ${formatted} (${res.removedFolders.toLocaleString()} inactive cache ${res.removedFolders === 1 ? 'folder' : 'folders'})`
+            : 'No inactive cached folders to clear',
+        );
+      }
+      return res;
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : 'Unable to clear inactive font cache');
+      return null;
+    } finally {
+      setCacheBusy(false);
+    }
+  }, [cacheBusy, isDesktop, refreshFontCacheStats, showToast]);
+
+  const toggleAutoPruneCache = useCallback(
+    async (enabled: boolean) => {
+      if (!isDesktop) return;
+      try {
+        const confirmed = await setAutoPruneCache(enabled);
+        setFontCacheStats((prev) =>
+          prev ? { ...prev, autoPruneInactive: confirmed } : prev,
+        );
+        showToast(
+          confirmed
+            ? 'Auto-prune enabled — deactivated cache folders will clear automatically'
+            : 'Auto-prune disabled — deactivated fonts stay cached for faster re-activation',
+        );
+      } catch {
+        showToast('Unable to update auto-prune setting');
+      }
+    },
+    [isDesktop, showToast],
+  );
+
+  const refreshAdobeCoreSyncHealth = useCallback(async () => {
+    if (!isDesktop) return null;
+    try {
+      const health = await getAdobeCoreSyncHealth();
+      setAdobeCoreSyncHealth(health);
+      return health;
+    } catch {
+      return null;
+    }
+  }, [isDesktop]);
+
+  // Load current OS font activator status + cache stats + detect local Google Drive Desktop folders + subscribe to batch progress
   useEffect(() => {
     if (!isDesktop) return;
     let mounted = true;
@@ -1951,6 +2097,12 @@ export function useFontainerStore() {
       .catch(() => {
         if (mounted) setOsReady(true);
       });
+
+    void getFontCacheStats()
+      .then((stats) => {
+        if (mounted && stats) setFontCacheStats(stats);
+      })
+      .catch(() => {});
 
     void detectLocalGoogleDriveFolders()
       .then((folders) => {
@@ -1985,6 +2137,28 @@ export function useFontainerStore() {
       if (unlistenProgress) unlistenProgress();
     };
   }, [isDesktop]);
+
+  // Lightweight macOS Adobe Creative Cloud (Core Sync) health check when Adobe Fonts are connected
+  const hasAdobeConnected = useMemo(
+    () => adobeKits.length > 0 || libraries.some((l) => l.provider === 'adobe'),
+    [adobeKits.length, libraries],
+  );
+
+  useEffect(() => {
+    if (!isDesktop || !hasAdobeConnected) {
+      setAdobeCoreSyncHealth(null);
+      return;
+    }
+    let mounted = true;
+    void getAdobeCoreSyncHealth()
+      .then((health) => {
+        if (mounted) setAdobeCoreSyncHealth(health);
+      })
+      .catch(() => {});
+    return () => {
+      mounted = false;
+    };
+  }, [isDesktop, hasAdobeConnected]);
 
   // Clear skipped Drive failures whenever a fresh Google Drive token becomes available
   useEffect(() => {
@@ -2272,6 +2446,9 @@ export function useFontainerStore() {
           setPendingDriveSyncIds(waitingDrive);
         } while (osReconcileDirtyRef.current);
 
+        if (totalActivated > 0 || totalDeactivated > 0) {
+          void refreshFontCacheStats();
+        }
         const osLabel = osPlatform === 'windows' ? 'Windows Fonts' : 'macOS Fonts';
         if (totalActivated > 0 && totalDeactivated > 0) {
           showToast(`Synced ${totalActivated} activated & ${totalDeactivated} deactivated in ${osLabel}`);
@@ -2306,6 +2483,7 @@ export function useFontainerStore() {
     osPlatform,
     ensureLibraryExists,
     invalidateDriveToken,
+    refreshFontCacheStats,
     showToast,
   ]);
 
@@ -2328,10 +2506,17 @@ export function useFontainerStore() {
     localDriveFolders,
     watchedFolders,
     sessionOnlyMode,
+    fontCacheStats,
+    cacheBusy,
+    adobeCoreSyncHealth,
     bulkProgress,
     openOsFontsFolder: handleOpenOsFontsFolder,
     triggerOsFontResync,
     toggleSessionOnlyMode,
+    refreshFontCacheStats,
+    pruneInactiveCache,
+    toggleAutoPruneCache,
+    refreshAdobeCoreSyncHealth,
     addWatchedFolder,
     removeWatchedFolder,
     activateAllGoogleDriveFonts,

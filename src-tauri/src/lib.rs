@@ -28,7 +28,8 @@ pub fn run() {
         .plugin(tauri_plugin_process::init())
         .manage(FontActivatorState::default())
         .setup(|app| {
-            // Start background watched-folder auto-activator & one-time macOS in-place cleanup
+            // Restore cache preferences + start background watched-folder poller & macOS migration
+            font_activator::init_cache_settings(app.handle());
             font_activator::start_watched_folder_poller(app.handle().clone());
             font_activator::start_legacy_macos_migration(app.handle().clone());
 
@@ -128,6 +129,10 @@ pub fn run() {
             font_activator::list_watched_folders,
             font_activator::watch_local_folder,
             font_activator::unwatch_local_folder,
+            font_activator::get_font_cache_stats,
+            font_activator::prune_inactive_font_cache,
+            font_activator::set_auto_prune_cache,
+            font_activator::get_adobe_core_sync_health,
             desktop_auth::start_desktop_auth_session,
         ])
         .build(tauri::generate_context!())
