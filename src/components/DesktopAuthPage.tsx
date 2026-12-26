@@ -210,8 +210,14 @@ export const DesktopAuthPage: React.FC = () => {
   return (
     <main className="min-h-screen w-full flex items-center justify-center bg-[#F6F6F6] dark:bg-[#161616] text-[#1b1b1b] dark:text-[#f1f1f1] p-6">
       <section className="w-full max-w-md rounded-2xl bg-white dark:bg-[#222222] border border-black/10 dark:border-white/10 shadow-xl p-7 text-center space-y-5">
-        <div className="w-11 h-11 rounded-xl bg-[#1b1b1b] dark:bg-[#f1f1f1] text-white dark:text-[#111111] font-bold text-[18px] inline-flex items-center justify-center mx-auto">
-          F
+        <div className="w-11 h-11 rounded-xl bg-[#F5F3EE] dark:bg-[#1b1b1b] border border-black/10 dark:border-white/15 inline-flex items-center justify-center mx-auto">
+          <svg width="26" height="26" viewBox="0 0 64 64" fill="none" aria-hidden="true" className="text-[#141416] dark:text-[#F5F3EE]">
+            <path d="M8 8H30V14C30 22.837 22.837 30 14 30H8V8Z" fill="currentColor" />
+            <path d="M56 8V30H50C41.163 30 34 22.837 34 14V8H56Z" fill="currentColor" />
+            <path d="M8 56V34H14C22.837 34 30 41.163 30 50V56H8Z" fill="currentColor" />
+            <path d="M56 56H34V50C34 41.163 41.163 34 50 34H56V56Z" fill="currentColor" />
+            <circle cx="32" cy="32" r="5.8" fill="#E6391A" />
+          </svg>
         </div>
 
         <div className="space-y-1.5">

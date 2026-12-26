@@ -1,0 +1,257 @@
+@import "tailwindcss";
+
+:root {
+  --paper: #f5f3ee;
+  --paper-elevated: #faf8f4;
+  --paper-recessed: #eae5dc;
+  --ink: #141416;
+  --ink-secondary: #52525b;
+  --ink-muted: #6b6b73;
+  --vermilion: #e6391a;
+  --vermilion-soft: rgba(230, 57, 26, 0.1);
+  --rule: rgba(20, 20, 22, 0.13);
+  --rule-strong: rgba(20, 20, 22, 0.24);
+  --font-display: 'Instrument Serif', Georgia, serif;
+  --font-sans: 'DM Sans', system-ui, -apple-system, sans-serif;
+  --font-serif: 'Instrument Serif', Georgia, serif;
+  --font-display-var: 'Fraunces', Georgia, serif;
+  --font-mono: 'JetBrains Mono', ui-monospace, SFMono-Regular, monospace;
+}
+
+@layer base {
+  html {
+    background-color: var(--paper);
+    color: var(--ink);
+    font-family: var(--font-sans);
+    scroll-behavior: auto;
+    overflow-x: clip;
+  }
+
+  body {
+    margin: 0;
+    background-color: var(--paper);
+    color: var(--ink);
+    line-height: 1.5;
+    text-align: start;
+    overflow-x: clip;
+    -webkit-font-smoothing: antialiased;
+    -moz-osx-font-smoothing: grayscale;
+    -webkit-tap-highlight-color: transparent;
+  }
+
+  h1,
+  h2,
+  h3 {
+    text-wrap: balance;
+    letter-spacing: -0.025em;
+  }
+
+  p {
+    text-wrap: pretty;
+  }
+
+  button,
+  a {
+    cursor: pointer;
+  }
+
+  section {
+    scroll-margin-top: 88px;
+  }
+
+  :focus-visible {
+    outline: 2px solid var(--vermilion);
+    outline-offset: 2px;
+  }
+}
+
+/* Subtle Swiss architectural paper grid */
+.swiss-grid-bg {
+  background-color: var(--paper);
+  background-image:
+    linear-gradient(to right, rgba(20, 20, 22, 0.045) 1px, transparent 1px),
+    linear-gradient(to bottom, rgba(20, 20, 22, 0.045) 1px, transparent 1px);
+  background-size: 72px 72px;
+}
+
+/* Paper grain veil (ultra-light, compositor-friendly) */
+.swiss-paper-card {
+  background-color: rgba(250, 248, 244, 0.88);
+  backdrop-filter: blur(10px);
+  border: 1px solid var(--rule);
+}
+
+.swiss-paper-solid {
+  background-color: var(--paper-elevated);
+  border: 1px solid var(--rule);
+}
+
+.swiss-badge-vermilion {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.45rem;
+  font-family: var(--font-mono);
+  font-size: 0.75rem;
+  font-weight: 500;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--vermilion);
+}
+
+.swiss-display {
+  font-family: var(--font-display);
+  font-size: clamp(3rem, 1.8rem + 5.2vw, 6.2rem);
+  font-weight: 400;
+  line-height: 0.96;
+  letter-spacing: -0.02em;
+}
+
+.swiss-section-title {
+  font-family: var(--font-display);
+  font-size: clamp(2.25rem, 1.4rem + 3vw, 4.1rem);
+  font-weight: 400;
+  line-height: 1.02;
+  letter-spacing: -0.02em;
+}
+
+.swiss-serif {
+  font-family: var(--font-serif);
+}
+
+.swiss-mono {
+  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
+}
+
+.press-feedback {
+  transition: transform 140ms cubic-bezier(0.22, 1, 0.36, 1), background-color 180ms ease, color 180ms ease, border-color 180ms ease;
+}
+
+.press-feedback:active {
+  transform: scale(0.97);
+}
+
+/* Registration hairline crosshairs */
+.reg-crosshair {
+  position: relative;
+}
+
+.reg-crosshair::before,
+.reg-crosshair::after {
+  content: '';
+  position: absolute;
+  background-color: var(--vermilion);
+  opacity: 0.55;
+  pointer-events: none;
+}
+
+.reg-crosshair::before {
+  width: 11px;
+  height: 1px;
+  top: 50%;
+  left: 50%;
+  transform: translate(-50%, -50%);
+}
+
+.reg-crosshair::after {
+  width: 1px;
+  height: 11px;
+  top: 50%;
+  left: 50%;
+  transform: translate(-50%, -50%);
+}
+
+/* Signal pulse animation for Act 3 OS Engine */
+@keyframes signalFlow {
+  0% {
+    transform: translateX(-100%);
+    opacity: 0;
+  }
+  15% {
+    opacity: 1;
+  }
+  85% {
+    opacity: 1;
+  }
+  100% {
+    transform: translateX(300%);
+    opacity: 0;
+  }
+}
+
+.signal-beam {
+  @media (prefers-reduced-motion: no-preference) {
+    animation: signalFlow 1.6s cubic-bezier(0.4, 0, 0.2, 1) infinite;
+  }
+}
+
+.motion-paused .signal-beam,
+.motion-paused .scroll-ruler-drift {
+  animation-play-state: paused !important;
+}
+
+/* Scroll-driven parallax depth accents (modern-web-guidance) */
+@keyframes rulerParallax {
+  from {
+    transform: translateY(36px);
+  }
+  to {
+    transform: translateY(-36px);
+  }
+}
+
+@supports ((animation-timeline: view()) and (animation-range: entry)) {
+  .scroll-ruler-drift {
+    @media (prefers-reduced-motion: no-preference) {
+      animation: rulerParallax linear both;
+      animation-timeline: view();
+      animation-range: entry 0% exit 100%;
+    }
+  }
+}
+
+/* Tactile hover gated to pointer devices */
+@media (hover: hover) and (pointer: fine) {
+  .hover-lift:hover {
+    transform: translateY(-2px);
+    border-color: var(--rule-strong);
+  }
+}
+
+/* Clean custom range inputs in Swiss vermilion style */
+input[type='range'].swiss-range {
+  -webkit-appearance: none;
+  appearance: none;
+  height: 2px;
+  background: var(--rule-strong);
+  border-radius: 999px;
+  outline: none;
+}
+
+input[type='range'].swiss-range::-webkit-slider-thumb {
+  -webkit-appearance: none;
+  appearance: none;
+  width: 18px;
+  height: 18px;
+  border-radius: 999px;
+  background: var(--ink);
+  border: 2px solid var(--paper-elevated);
+  box-shadow: 0 1px 4px rgba(0, 0, 0, 0.24);
+  cursor: pointer;
+  transition: background-color 140ms ease, transform 140ms ease;
+}
+
+input[type='range'].swiss-range::-webkit-slider-thumb:hover {
+  background: var(--vermilion);
+  transform: scale(1.1);
+}
+
+input[type='range'].swiss-range::-moz-range-thumb {
+  width: 18px;
+  height: 18px;
+  border-radius: 999px;
+  background: var(--ink);
+  border: 2px solid var(--paper-elevated);
+  box-shadow: 0 1px 4px rgba(0, 0, 0, 0.24);
+  cursor: pointer;
+}

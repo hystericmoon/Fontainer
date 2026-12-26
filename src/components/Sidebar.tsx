@@ -217,9 +217,15 @@ export const Sidebar: React.FC<SidebarProps> = ({
         <div className="flex items-center gap-2.5 min-w-0">
           <div
             aria-hidden="true"
-            className="w-6 h-6 rounded-[7px] bg-[#1b1b1b] dark:bg-[#f1f1f1] text-white dark:text-[#111111] flex items-center justify-center text-[13px] font-bold tracking-tight shrink-0"
+            className="w-6 h-6 rounded-[7px] bg-[#F5F3EE] dark:bg-[#1b1b1b] border border-black/10 dark:border-white/15 flex items-center justify-center shrink-0"
           >
-            F
+            <svg width="16" height="16" viewBox="0 0 64 64" fill="none" aria-hidden="true" className="text-[#141416] dark:text-[#F5F3EE]">
+              <path d="M8 8H30V14C30 22.837 22.837 30 14 30H8V8Z" fill="currentColor" />
+              <path d="M56 8V30H50C41.163 30 34 22.837 34 14V8H56Z" fill="currentColor" />
+              <path d="M8 56V34H14C22.837 34 30 41.163 30 50V56H8Z" fill="currentColor" />
+              <path d="M56 56H34V50C34 41.163 41.163 34 50 34H56V56Z" fill="currentColor" />
+              <circle cx="32" cy="32" r="5.8" fill="#E6391A" />
+            </svg>
           </div>
           <span className="text-[14px] font-semibold tracking-tight text-[var(--color-text-primary)] whitespace-nowrap">
             Fontainer

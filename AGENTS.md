@@ -34,3 +34,8 @@ RULES:
   upgrade --from <old version> --apply   run after a dependency bump
 To remove this block, run `astryx init --remove-agents`, which removes it from the agent files at the project root and in the folder you run it in; from any other file it leaves, delete everything from ASTRYX:START to ASTRYX:END.
 <!-- ASTRYX:END -->
+
+## Token-Saving & Smart Delegation Workflow
+- **Proactive `/compact` & New Session Warnings:** After finishing a release/milestone OR whenever a conversation gets long (~15–20 turns), proactively add a 1-line heads-up: `💡 Token tip: Good time to run /compact or start a New Session.`
+- **Automatic Lightweight Delegation:** Automatically delegate lighter tasks (codebase lookups, live browser QA, simple copy/icon/CSS tweaks, repetitive edits) to fast lightweight subagents (`Model: "flash"` or `"flash_lite"` via `invoke_subagent`, or **Gemini 4 Hydrogen** when running inside `/teamwork` / `/swarm`), reserving the main heavy model for architecture, Rust/OS, and complex debugging.
+- **Batch Before Building:** When collecting multiple polish items, batch them into one build & release rather than shipping tiny back-to-back versions.
