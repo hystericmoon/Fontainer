@@ -57,6 +57,7 @@
 
   section {
     scroll-margin-top: 88px;
+    contain: layout style;
   }
 
   :focus-visible {
@@ -74,10 +75,15 @@
   background-size: 72px 72px;
 }
 
-/* Paper grain veil (ultra-light, compositor-friendly) */
+/* Paper surface (compositor-friendly without heavy per-card backdrop blur) */
 .swiss-paper-card {
-  background-color: rgba(250, 248, 244, 0.88);
-  backdrop-filter: blur(10px);
+  background-color: rgba(250, 248, 244, 0.94);
+  border: 1px solid var(--rule);
+}
+
+/* Crisp opaque floating navbar surface (zero backdrop-filter readback in Chrome) */
+.swiss-nav-glass {
+  background-color: rgba(250, 248, 244, 0.96);
   border: 1px solid var(--rule);
 }
 
@@ -185,9 +191,58 @@
   }
 }
 
+/* Compositor-only scroll progress bar (Modern Web Guidance) */
+@keyframes growScrollProgress {
+  from {
+    transform: scaleX(0.01);
+  }
+  to {
+    transform: scaleX(1);
+  }
+}
+
+.swiss-scroll-progress {
+  transform-origin: 0 50%;
+  transform: scaleX(0.01);
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  @supports (animation-timeline: scroll()) {
+    .swiss-scroll-progress {
+      animation: growScrollProgress auto linear;
+      animation-timeline: scroll(root block);
+    }
+  }
+}
+
+/* Compositor-only workspace tilt-to-flat on scroll */
+@keyframes workspaceTiltFlatten {
+  from {
+    transform: perspective(1200px) rotateX(12deg) rotateY(-5deg) scale(0.965);
+  }
+  to {
+    transform: perspective(1200px) rotateX(0deg) rotateY(0deg) scale(1);
+  }
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  @supports ((animation-timeline: view()) and (animation-range: entry)) {
+    .workspace-tilt-card {
+      animation: workspaceTiltFlatten linear both;
+      animation-timeline: view();
+      animation-range: entry 0% cover 45%;
+    }
+  }
+}
+
 .motion-paused .signal-beam,
 .motion-paused .scroll-ruler-drift {
   animation-play-state: paused !important;
+}
+
+.motion-paused .workspace-tilt-card {
+  animation: none !important;
+  transform: none !important;
 }
 
 /* Scroll-driven parallax depth accents (modern-web-guidance) */

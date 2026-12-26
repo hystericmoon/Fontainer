@@ -3,17 +3,16 @@ import { SCENES } from '../data/fontainerData';
 
 interface SwissRulersProps {
   activeSceneIndex: number;
-  scrollProgress: number;
+  scrollPctRef: React.RefObject<HTMLDivElement | null>;
   onNavigate: (id: string) => void;
 }
 
 export const SwissRulers: React.FC<SwissRulersProps> = ({
   activeSceneIndex,
-  scrollProgress,
+  scrollPctRef,
   onNavigate,
 }) => {
   const active = SCENES[activeSceneIndex] ?? SCENES[0];
-  const pct = Math.round(scrollProgress * 100);
 
   return (
     <>
@@ -28,7 +27,7 @@ export const SwissRulers: React.FC<SwissRulersProps> = ({
           SPEC {active.code} / 07 · {active.label.toUpperCase()}
         </div>
         <div className="h-24 w-px bg-[var(--rule-strong)]" />
-        <div className="swiss-mono text-xs font-semibold text-[var(--vermilion)]">{String(pct).padStart(2, '0')}%</div>
+        <div ref={scrollPctRef} className="swiss-mono text-xs font-semibold text-[var(--vermilion)]">00%</div>
       </aside>
 
       {/* Right vertical dot scene jump rail */}

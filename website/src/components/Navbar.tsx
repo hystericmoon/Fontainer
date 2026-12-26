@@ -5,7 +5,7 @@ import { BrandWordmark } from './BrandLogo';
 
 interface NavbarProps {
   activeSceneIndex: number;
-  scrollProgress: number;
+  progressBarRef: React.RefObject<HTMLDivElement | null>;
   motionPaused: boolean;
   onToggleMotion: () => void;
   onNavigate: (sectionId: string) => void;
@@ -21,7 +21,7 @@ const NAV_LINKS = [
 
 export const Navbar: React.FC<NavbarProps> = ({
   activeSceneIndex,
-  scrollProgress,
+  progressBarRef,
   motionPaused,
   onToggleMotion,
   onNavigate,
@@ -31,8 +31,8 @@ export const Navbar: React.FC<NavbarProps> = ({
       {/* Vermilion hairline scroll progress indicator */}
       <div className="h-[2px] w-full bg-[var(--rule)] overflow-hidden">
         <div
-          className="h-full bg-[var(--vermilion)] origin-left transition-transform duration-75"
-          style={{ transform: `scaleX(${Math.max(0.01, Math.min(1, scrollProgress))})` }}
+          ref={progressBarRef}
+          className="h-full bg-[var(--vermilion)] swiss-scroll-progress"
           aria-hidden="true"
         />
       </div>
@@ -40,7 +40,7 @@ export const Navbar: React.FC<NavbarProps> = ({
       <div className="max-w-7xl mx-auto px-4 sm:px-6 pt-3">
         <nav
           aria-label="Primary"
-          className="pointer-events-auto flex items-center justify-between gap-3 px-3 sm:px-4 py-2 rounded-2xl swiss-paper-card shadow-[0_6px_28px_rgba(20,20,22,0.06)]"
+          className="pointer-events-auto flex items-center justify-between gap-3 px-3 sm:px-4 py-2 rounded-2xl swiss-nav-glass shadow-[0_6px_28px_rgba(20,20,22,0.06)]"
         >
           {/* Brand */}
           <button

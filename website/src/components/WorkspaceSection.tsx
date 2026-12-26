@@ -19,11 +19,19 @@ export const WorkspaceSection: React.FC<WorkspaceSectionProps> = ({ motionPaused
   const windowRef = useRef<HTMLDivElement | null>(null);
   const sectionRef = useRef<HTMLElement | null>(null);
 
-  // Scroll-locked perspective pitch flattening (compositor-only transform)
+  // Scroll-locked perspective pitch flattening fallback (compositor CSS drives this when supported)
   useEffect(() => {
     const el = windowRef.current;
     const sec = sectionRef.current;
     if (!el || !sec) return;
+
+    if (
+      typeof CSS !== 'undefined' &&
+      typeof CSS.supports === 'function' &&
+      CSS.supports('animation-timeline', 'view()')
+    ) {
+      return;
+    }
 
     const reduced = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
     if (reduced || motionPaused) {
@@ -99,7 +107,7 @@ export const WorkspaceSection: React.FC<WorkspaceSectionProps> = ({ motionPaused
       <div className="relative">
         <div
           ref={windowRef}
-          className="swiss-paper-solid rounded-2xl overflow-hidden shadow-[0_32px_80px_rgba(20,20,22,0.14)] border border-[var(--rule-strong)] will-change-transform"
+          className="workspace-tilt-card swiss-paper-solid rounded-2xl overflow-hidden shadow-[0_18px_40px_rgba(20,20,22,0.12)] border border-[var(--rule-strong)]"
         >
           {/* macOS Chrome Bar */}
           <div className="flex flex-wrap items-center justify-between gap-3 px-4 py-3 border-b border-[var(--rule)] bg-[var(--paper)]">
@@ -344,7 +352,7 @@ export const WorkspaceSection: React.FC<WorkspaceSectionProps> = ({ motionPaused
             whileInView={{ opacity: 1, y: 0 }}
             viewport={{ once: true, amount: 0.35 }}
             transition={{ duration: 0.5, delay: i * 0.07, ease: [0.22, 1, 0.36, 1] }}
-            className="swiss-paper-card rounded-2xl p-5 space-y-2 scroll-ruler-drift"
+            className="swiss-paper-card rounded-2xl p-5 space-y-2"
           >
             <div className="flex items-center justify-between">
               <span className="swiss-mono text-xs font-semibold text-[var(--vermilion)]">{card.num}</span>

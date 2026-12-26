@@ -1,7 +1,4 @@
-import React, { useCallback, useEffect, useRef, useState } from 'react';
-import Lenis from 'lenis';
-import gsap from 'gsap';
-import { ScrollTrigger } from 'gsap/ScrollTrigger';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { SCENES } from './data/fontainerData';
 import { SwissTypeStage } from './scene/SwissTypeStage';
 import { Navbar } from './components/Navbar';
@@ -14,23 +11,22 @@ import { TypeLabSection } from './components/TypeLabSection';
 import { EcosystemSection } from './components/EcosystemSection';
 import { LaunchDockSection } from './components/LaunchDockSection';
 
-gsap.registerPlugin(ScrollTrigger);
-
 export const App: React.FC = () => {
   const [motionPaused, setMotionPaused] = useState<boolean>(() => {
     if (typeof window === 'undefined') return false;
     return window.matchMedia('(prefers-reduced-motion: reduce)').matches;
   });
   const [activeSceneIndex, setActiveSceneIndex] = useState(0);
-  const [scrollProgressUi, setScrollProgressUi] = useState(0);
 
-  // High-frequency refs shared with Three.js useFrame (zero React re-renders per frame)
+  // High-frequency refs shared with Three.js useFrame & DOM readouts (zero React re-renders per frame)
   const scrollProgressRef = useRef(0);
   const scrollVelocityRef = useRef(0);
   const mouseRef = useRef({ x: 0, y: 0 });
   const labWeightRef = useRef(600);
   const motionPausedRef = useRef(motionPaused);
-  const lenisRef = useRef<Lenis | null>(null);
+  const progressBarRef = useRef<HTMLDivElement | null>(null);
+  const scrollPctRef = useRef<HTMLDivElement | null>(null);
+  const lastPctRef = useRef(-1);
 
   useEffect(() => {
     motionPausedRef.current = motionPaused;
@@ -62,64 +58,66 @@ export const App: React.FC = () => {
     };
   }, []);
 
-  // Lenis smooth scroll + ScrollTrigger sync (disabled when motionPaused is active)
+  // Native compositor-threaded scroll listener (zero wheel hijacking, zero idle rAF)
   useEffect(() => {
+    let maxScroll = Math.max(1, document.documentElement.scrollHeight - window.innerHeight);
     let lastScroll = window.scrollY;
-    let rafId = 0;
+    let lastTime = performance.now();
+    let velResetTimer = 0;
+
+    const supportsScrollTimeline =
+      typeof CSS !== 'undefined' &&
+      typeof CSS.supports === 'function' &&
+      CSS.supports('animation-timeline', 'scroll()');
 
     const updateProgress = (scrollY: number, velocity = 0) => {
-      const maxScroll = Math.max(1, document.documentElement.scrollHeight - window.innerHeight);
       const progress = Math.max(0, Math.min(1, scrollY / maxScroll));
       scrollProgressRef.current = progress;
       scrollVelocityRef.current = velocity;
-      setScrollProgressUi(progress);
+
+      const pct = Math.round(progress * 100);
+      if (pct !== lastPctRef.current) {
+        lastPctRef.current = pct;
+        if (scrollPctRef.current) {
+          scrollPctRef.current.textContent = `${String(pct).padStart(2, '0')}%`;
+        }
+      }
+
+      if (!supportsScrollTimeline && progressBarRef.current) {
+        progressBarRef.current.style.transform = `scaleX(${Math.max(0.01, progress)})`;
+      }
     };
 
-    if (!motionPaused) {
-      const lenis = new Lenis({
-        duration: 1.05,
-        easing: (t) => Math.min(1, 1.001 - Math.pow(2, -10 * t)),
-        smoothWheel: true,
-      });
-      lenisRef.current = lenis;
-
-      lenis.on('scroll', (e: { scroll: number; velocity: number }) => {
-        updateProgress(e.scroll, e.velocity);
-        ScrollTrigger.update();
-      });
-
-      const tick = (time: number) => {
-        lenis.raf(time * 1000);
-      };
-      gsap.ticker.add(tick);
-      gsap.ticker.lagSmoothing(0);
-
+    const onResize = () => {
+      maxScroll = Math.max(1, document.documentElement.scrollHeight - window.innerHeight);
       updateProgress(window.scrollY, 0);
-
-      return () => {
-        gsap.ticker.remove(tick);
-        lenis.destroy();
-        lenisRef.current = null;
-      };
-    }
-
-    // Native scroll listener when motion is paused
-    const onScroll = () => {
-      cancelAnimationFrame(rafId);
-      rafId = requestAnimationFrame(() => {
-        const y = window.scrollY;
-        const vel = y - lastScroll;
-        lastScroll = y;
-        updateProgress(y, vel);
-      });
     };
+
+    const onScroll = () => {
+      const now = performance.now();
+      const y = window.scrollY;
+      const dt = Math.max(8, now - lastTime);
+      const velocity = ((y - lastScroll) / dt) * 16;
+      lastScroll = y;
+      lastTime = now;
+      updateProgress(y, velocity);
+
+      window.clearTimeout(velResetTimer);
+      velResetTimer = window.setTimeout(() => {
+        scrollVelocityRef.current = 0;
+      }, 120);
+    };
+
     updateProgress(window.scrollY, 0);
     window.addEventListener('scroll', onScroll, { passive: true });
+    window.addEventListener('resize', onResize, { passive: true });
+
     return () => {
-      cancelAnimationFrame(rafId);
+      window.clearTimeout(velResetTimer);
       window.removeEventListener('scroll', onScroll);
+      window.removeEventListener('resize', onResize);
     };
-  }, [motionPaused]);
+  }, []);
 
   // Track which of the 7 scenes is currently centered
   useEffect(() => {
@@ -146,24 +144,23 @@ export const App: React.FC = () => {
   const handleNavigate = useCallback((sectionId: string) => {
     const target = document.getElementById(sectionId);
     if (!target) return;
-    if (lenisRef.current) {
-      lenisRef.current.scrollTo(target, { offset: -20 });
-    } else {
-      target.scrollIntoView({ behavior: motionPaused ? 'auto' : 'smooth' });
-    }
+    target.scrollIntoView({ behavior: motionPaused ? 'auto' : 'smooth', block: 'start' });
   }, [motionPaused]);
 
   const handleWeightChange = useCallback((wght: number) => {
     labWeightRef.current = wght;
   }, []);
 
-  const stageRefs = {
-    scrollProgress: scrollProgressRef,
-    scrollVelocity: scrollVelocityRef,
-    mouse: mouseRef,
-    labWeight: labWeightRef,
-    motionPaused: motionPausedRef,
-  };
+  const stageRefs = useMemo(
+    () => ({
+      scrollProgress: scrollProgressRef,
+      scrollVelocity: scrollVelocityRef,
+      mouse: mouseRef,
+      labWeight: labWeightRef,
+      motionPaused: motionPausedRef,
+    }),
+    [],
+  );
 
   return (
     <div className={`min-h-[100dvh] swiss-grid-bg relative ${motionPaused ? 'motion-paused' : ''}`}>
@@ -173,14 +170,14 @@ export const App: React.FC = () => {
       {/* Persistent minimal Swiss navigation & scroll rulers */}
       <Navbar
         activeSceneIndex={activeSceneIndex}
-        scrollProgress={scrollProgressUi}
+        progressBarRef={progressBarRef}
         motionPaused={motionPaused}
         onToggleMotion={() => setMotionPaused((v) => !v)}
         onNavigate={handleNavigate}
       />
       <SwissRulers
         activeSceneIndex={activeSceneIndex}
-        scrollProgress={scrollProgressUi}
+        scrollPctRef={scrollPctRef}
         onNavigate={handleNavigate}
       />
 
