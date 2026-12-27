@@ -238,7 +238,7 @@ export const EcosystemSection: React.FC = () => {
           <button
             type="button"
             onClick={() =>
-              copyText('https://fontainer-alpha.vercel.app/?stack=brand-kit', () => {
+              copyText('https://app.fontainer.hahostudio.id/?stack=brand-kit', () => {
                 setCopiedStack(true);
                 window.setTimeout(() => setCopiedStack(false), 1800);
               })

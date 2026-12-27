@@ -190,10 +190,10 @@ export const LegalPage: React.FC<LegalPageProps> = ({ page, onNavigate }) => {
               <p className="text-[var(--color-text-secondary)]">
                 For privacy questions or data deletion requests, contact the Fontainer developer at{' '}
                 <a
-                  href="mailto:idontwantyoutomailme@gmail.com"
+                  href="mailto:mail@hahostudio.id"
                   className="underline text-[var(--color-text-primary)]"
                 >
-                  idontwantyoutomailme@gmail.com
+                  mail@hahostudio.id
                 </a>
                 .
               </p>
@@ -252,10 +252,10 @@ export const LegalPage: React.FC<LegalPageProps> = ({ page, onNavigate }) => {
               <p className="text-[var(--color-text-secondary)]">
                 Questions about these Terms may be directed to{' '}
                 <a
-                  href="mailto:idontwantyoutomailme@gmail.com"
+                  href="mailto:mail@hahostudio.id"
                   className="underline text-[var(--color-text-primary)]"
                 >
-                  idontwantyoutomailme@gmail.com
+                  mail@hahostudio.id
                 </a>
                 .
               </p>

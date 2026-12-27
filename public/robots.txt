@@ -1,0 +1,4 @@
+User-agent: *
+Allow: /
+
+Sitemap: https://app.fontainer.hahostudio.id/sitemap.xml

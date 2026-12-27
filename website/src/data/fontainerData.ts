@@ -2,7 +2,7 @@ export const APP_VERSION = '1.3.8';
 export const GITHUB_REPO = 'hystericmoon/Fontainer';
 export const MAC_DMG_URL = `https://github.com/${GITHUB_REPO}/releases/latest/download/Fontainer-v${APP_VERSION}-macOS-Universal.dmg`;
 export const WIN_EXE_URL = `https://github.com/${GITHUB_REPO}/releases/latest/download/Fontainer-v${APP_VERSION}-Windows-x64-Setup.exe`;
-export const WEB_APP_URL = 'https://fontainer-alpha.vercel.app';
+export const WEB_APP_URL = 'https://app.fontainer.hahostudio.id';
 export const RELEASES_URL = `https://github.com/${GITHUB_REPO}/releases/latest`;
 export const FIGMA_PLUGIN_URL = `https://github.com/${GITHUB_REPO}/tree/main/plugins/fontainer-figma`;
 

@@ -117,7 +117,7 @@ export interface AdobeCoreSyncHealth {
   message: string | null;
 }
 
-export const DEFAULT_HOSTED_WEB_URL = 'https://fontainer-alpha.vercel.app';
+export const DEFAULT_HOSTED_WEB_URL = 'https://app.fontainer.hahostudio.id';
 
 /**
  * Returns true only when running inside the Fontainer Tauri v2 desktop app

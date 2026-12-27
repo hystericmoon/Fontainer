@@ -476,7 +476,7 @@ export default function App() {
       .filter((f): f is NonNullable<typeof f> => Boolean(f))
       .map((f) => ({ id: f.id, name: f.name }));
     const encoded = encodeSharedFontStack({ name: list.name, fonts: fontEntries });
-    const shareUrl = `https://fontainer-alpha.vercel.app/?share=${encoded}`;
+    const shareUrl = `https://app.fontainer.hahostudio.id/?share=${encoded}`;
     try {
       await navigator.clipboard.writeText(shareUrl);
       store.showToast(`Copied share link for "${list.name}" (${fontEntries.length} fonts)`);

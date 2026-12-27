@@ -7,6 +7,6 @@
   "editorType": ["figma"],
   "documentAccess": "dynamic-page",
   "networkAccess": {
-    "allowedDomains": ["https://fontainer-alpha.vercel.app"]
+    "allowedDomains": ["https://app.fontainer.hahostudio.id"]
   }
 }

@@ -21,12 +21,12 @@ interface InstallMacModalProps {
 
 const TAURI_DESKTOP_SNIPPET = `# macOS Universal (.dmg)
 npm install --legacy-peer-deps
-VITE_API_BASE_URL="https://fontainer-alpha.vercel.app" \\
+VITE_API_BASE_URL="https://app.fontainer.hahostudio.id" \\
   npm run tauri:build -- --bundles dmg
 
 # Windows x64 (.exe installer)
 npm install --legacy-peer-deps
-$env:VITE_API_BASE_URL="https://fontainer-alpha.vercel.app"
+$env:VITE_API_BASE_URL="https://app.fontainer.hahostudio.id"
 npm run tauri:build -- --bundles nsis`;
 
 export const InstallMacModal: React.FC<InstallMacModalProps> = ({

@@ -46,7 +46,7 @@ jobs:
 
       - name: Build Universal macOS .app bundle
         env:
-          VITE_API_BASE_URL: ${{ inputs.api_base_url || vars.FONTAINER_API_URL || 'https://fontainer-alpha.vercel.app' }}
+          VITE_API_BASE_URL: ${{ inputs.api_base_url || vars.FONTAINER_API_URL || 'https://app.fontainer.hahostudio.id' }}
           TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
           TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ''
         run: npx tauri build --target universal-apple-darwin --bundles app
@@ -106,7 +106,7 @@ jobs:
 
       - name: Build Windows NSIS .exe installer
         env:
-          VITE_API_BASE_URL: ${{ inputs.api_base_url || vars.FONTAINER_API_URL || 'https://fontainer-alpha.vercel.app' }}
+          VITE_API_BASE_URL: ${{ inputs.api_base_url || vars.FONTAINER_API_URL || 'https://app.fontainer.hahostudio.id' }}
           TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
           TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ''
         run: npx tauri build --bundles nsis
