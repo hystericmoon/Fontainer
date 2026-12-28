@@ -191,6 +191,11 @@ export async function signInWithGoogle(
     ) {
       // Automatically fall back to redirect sign-in on top-level tabs when popups are blocked
       if (isTopLevelWindow()) {
+        try {
+          sessionStorage.setItem('fontainer_auth_redirect', '1');
+        } catch {
+          // ignore storage access issues
+        }
         await signInWithRedirect(auth, provider);
         return { user: null, accessToken: null, redirected: true };
       }

@@ -449,18 +449,28 @@ export function useFontainerStore() {
     }
   }, [adobeKits]);
 
-  // Lazy-load Firebase Auth after initial paint so firebase/auth + gapi never block startup
+  // Only load Firebase Auth + gapi on startup if a session/redirect exists (avoids ~69KB gzip for signed-out visitors)
   useEffect(() => {
     let active = true;
     let unsub: (() => void) | null = null;
     let idleId: number | undefined;
     let timerId: number | undefined;
 
-    const start = () => {
+    const AUTH_SESSION_KEY = 'fontainer_has_session';
+    const AUTH_REDIRECT_KEY = 'fontainer_auth_redirect';
+
+    const startAuth = () => {
       void loadFirebaseAuth().then((mod) => {
         if (!active) return;
         unsub = mod.subscribeAuth((u, driveReady) => {
           if (!active) return;
+          try {
+            sessionStorage.removeItem(AUTH_REDIRECT_KEY);
+            if (u) localStorage.setItem(AUTH_SESSION_KEY, '1');
+            else localStorage.removeItem(AUTH_SESSION_KEY);
+          } catch {
+            // ignore storage errors
+          }
           setUser(u);
           setHasDriveToken(driveReady);
           setAuthReady(true);
@@ -469,18 +479,53 @@ export function useFontainerStore() {
       });
     };
 
-    const win = window as Window & {
-      requestIdleCallback?: (cb: () => void, opts?: { timeout: number }) => number;
-      cancelIdleCallback?: (id: number) => void;
+    const scheduleAuth = () => {
+      const win = window as Window & {
+        requestIdleCallback?: (cb: () => void, opts?: { timeout: number }) => number;
+        cancelIdleCallback?: (id: number) => void;
+      };
+      if (typeof win.requestIdleCallback === 'function') {
+        idleId = win.requestIdleCallback(startAuth, { timeout: 1500 });
+      } else {
+        timerId = window.setTimeout(startAuth, 600);
+      }
     };
-    if (typeof win.requestIdleCallback === 'function') {
-      idleId = win.requestIdleCallback(start, { timeout: 1500 });
+
+    let hasHint = false;
+    let hasRedirect = false;
+    try {
+      hasHint = localStorage.getItem(AUTH_SESSION_KEY) === '1';
+      hasRedirect = sessionStorage.getItem(AUTH_REDIRECT_KEY) === '1';
+    } catch {
+      // ignore storage errors
+    }
+
+    if (hasRedirect) {
+      startAuth();
+    } else if (hasHint) {
+      scheduleAuth();
+    } else if (typeof indexedDB !== 'undefined' && typeof indexedDB.databases === 'function') {
+      // Preserve seamless reconnect for users who signed in before this flag existed
+      void indexedDB
+        .databases()
+        .then((dbs) => {
+          if (!active) return;
+          if (dbs.some((d) => d.name === 'firebaseLocalStorageDb')) {
+            scheduleAuth();
+          } else {
+            setAuthReady(true);
+          }
+        })
+        .catch(() => {
+          if (active) setAuthReady(true);
+        });
     } else {
-      timerId = window.setTimeout(start, 600);
+      setAuthReady(true);
     }
 
     return () => {
       active = false;
+      const win = window as Window & { cancelIdleCallback?: (id: number) => void };
       if (idleId !== undefined && typeof win.cancelIdleCallback === 'function') {
         win.cancelIdleCallback(idleId);
       }
@@ -658,6 +703,11 @@ export function useFontainerStore() {
       }
       setUser(res.user);
       setHasDriveToken(Boolean(res.accessToken));
+      try {
+        localStorage.setItem('fontainer_has_session', '1');
+      } catch {
+        // ignore storage errors
+      }
       showToast(
         res.accessToken
           ? `Signed in as ${res.user.displayName || res.user.email} — Cloud sync & Google Drive ready`
@@ -679,6 +729,11 @@ export function useFontainerStore() {
     }
     const fb = await loadFirebaseAuth();
     await fb.signOutGoogle();
+    try {
+      localStorage.removeItem('fontainer_has_session');
+    } catch {
+      // ignore storage errors
+    }
     setUser(null);
     setHasDriveToken(false);
     setCloudSynced(false);
