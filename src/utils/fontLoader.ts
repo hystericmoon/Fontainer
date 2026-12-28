@@ -86,7 +86,7 @@ export async function ensureCustomFontLoaded(fontId: string, familyName: string)
   try {
     const rec = await getStoredFontBuffer(fontId);
     if (!rec) return;
-    const face = new FontFace(familyName || rec.familyName, rec.buffer);
+    const face = new FontFace(familyName || rec.familyName, rec.buffer, { display: 'swap' });
     const loaded = await face.load();
     document.fonts.add(loaded);
   } catch {
@@ -110,7 +110,7 @@ export async function restoreUploadedFonts(): Promise<void> {
       if (loadedCustomFontIds.has(rec.id)) continue;
       loadedCustomFontIds.add(rec.id);
       try {
-        const face = new FontFace(rec.familyName, rec.buffer);
+        const face = new FontFace(rec.familyName, rec.buffer, { display: 'swap' });
         const loaded = await face.load();
         document.fonts.add(loaded);
       } catch {
@@ -187,7 +187,7 @@ export async function ensureRemoteFontLoaded(familyName: string, url: string): P
   loadedRemoteUrls.add(key);
 
   try {
-    const face = new FontFace(familyName, `url(${url})`);
+    const face = new FontFace(familyName, `url(${url})`, { display: 'swap' });
     const loaded = await face.load();
     document.fonts.add(loaded);
   } catch {

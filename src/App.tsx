@@ -15,10 +15,15 @@ import {
 } from 'lucide-react';
 import { defaultThemeSlug, themes } from './astryx-themes';
 import { FontGrid } from './components/FontGrid';
-import { InspectorPanel } from './components/InspectorPanel';
-import { Sidebar } from './components/Sidebar';
 import { Toolbar } from './components/Toolbar';
 import { VirtualizedFontList } from './components/VirtualizedFontList';
+
+const InspectorPanel = lazy(() =>
+  import('./components/InspectorPanel').then((m) => ({ default: m.InspectorPanel })),
+);
+const Sidebar = lazy(() =>
+  import('./components/Sidebar').then((m) => ({ default: m.Sidebar })),
+);
 import { useFontainerStore } from './hooks/useFontainerStore';
 import { useOnlineStatus, usePWAInstall } from './hooks/usePWAInstall';
 import {
@@ -104,8 +109,12 @@ export default function App() {
   const pwa = usePWAInstall();
   const isOnline = useOnlineStatus();
 
-  const [sidebarOpen, setSidebarOpen] = useState(true);
-  const [inspectorOpen, setInspectorOpen] = useState(true);
+  const [sidebarOpen, setSidebarOpen] = useState(() =>
+    typeof window === 'undefined' ? true : window.innerWidth >= 768,
+  );
+  const [inspectorOpen, setInspectorOpen] = useState(() =>
+    typeof window === 'undefined' ? true : window.innerWidth >= 1024,
+  );
   const [filterBarOpen, setFilterBarOpen] = useState(false);
   const [activeModal, setActiveModal] = useState<ActiveModal>(null);
   const [batchListMenuOpen, setBatchListMenuOpen] = useState(false);
@@ -528,6 +537,7 @@ export default function App() {
       <div className="h-screen w-screen overflow-hidden flex bg-[#FFFFFF] dark:bg-[#1B1B1B] text-[var(--color-text-primary)] relative">
         {/* Left Sidebar */}
         {sidebarOpen && (
+          <Suspense fallback={null}>
           <Sidebar
             destination={store.destination}
             onSelect={store.navigate}
@@ -574,6 +584,7 @@ export default function App() {
             onSignInGoogle={() => void store.signInWithGoogle(false)}
             onSignOut={() => void store.signOut()}
           />
+          </Suspense>
         )}
 
         {/* Center Workspace Column */}
@@ -980,6 +991,7 @@ export default function App() {
 
             {/* Right Inspector Panel */}
             {inspectorOpen && (
+              <Suspense fallback={null}>
               <InspectorPanel
                 font={store.selectedFont}
                 allFonts={store.fonts}
@@ -999,6 +1011,7 @@ export default function App() {
                 onUpdateNotes={store.updateFontNotes}
                 onNotify={store.showToast}
               />
+              </Suspense>
             )}
           </div>
         </div>

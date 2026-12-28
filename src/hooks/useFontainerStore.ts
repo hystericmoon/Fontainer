@@ -57,11 +57,16 @@ import {
 import {
   clearGoogleDriveAccessToken,
   getGoogleDriveAccessToken,
-  signInWithGoogle,
-  signOutGoogle,
-  subscribeAuth,
-} from '../services/firebase';
+} from '../services/firebaseToken';
 import type { CloudFontMeta } from '../services/firestoreSync';
+
+let firebaseAuthModulePromise: Promise<typeof import('../services/firebase')> | null = null;
+function loadFirebaseAuth() {
+  if (!firebaseAuthModulePromise) {
+    firebaseAuthModulePromise = import('../services/firebase');
+  }
+  return firebaseAuthModulePromise;
+}
 
 let firestoreSyncModulePromise: Promise<typeof import('../services/firestoreSync')> | null = null;
 function loadFirestoreSync() {
@@ -444,14 +449,44 @@ export function useFontainerStore() {
     }
   }, [adobeKits]);
 
-  // Subscribe to Firebase Auth
+  // Lazy-load Firebase Auth after initial paint so firebase/auth + gapi never block startup
   useEffect(() => {
-    return subscribeAuth((u, driveReady) => {
-      setUser(u);
-      setHasDriveToken(driveReady);
-      setAuthReady(true);
-      if (!u) setCloudSynced(false);
-    });
+    let active = true;
+    let unsub: (() => void) | null = null;
+    let idleId: number | undefined;
+    let timerId: number | undefined;
+
+    const start = () => {
+      void loadFirebaseAuth().then((mod) => {
+        if (!active) return;
+        unsub = mod.subscribeAuth((u, driveReady) => {
+          if (!active) return;
+          setUser(u);
+          setHasDriveToken(driveReady);
+          setAuthReady(true);
+          if (!u) setCloudSynced(false);
+        });
+      });
+    };
+
+    const win = window as Window & {
+      requestIdleCallback?: (cb: () => void, opts?: { timeout: number }) => number;
+      cancelIdleCallback?: (id: number) => void;
+    };
+    if (typeof win.requestIdleCallback === 'function') {
+      idleId = win.requestIdleCallback(start, { timeout: 1500 });
+    } else {
+      timerId = window.setTimeout(start, 600);
+    }
+
+    return () => {
+      active = false;
+      if (idleId !== undefined && typeof win.cancelIdleCallback === 'function') {
+        win.cancelIdleCallback(idleId);
+      }
+      if (timerId !== undefined) window.clearTimeout(timerId);
+      unsub?.();
+    };
   }, []);
 
   // Subscribe to Firestore Multi-User Workspace once authenticated
@@ -615,7 +650,8 @@ export function useFontainerStore() {
 
   const handleSignInGoogle = useCallback(async (requestDriveScope = false) => {
     try {
-      const res = await signInWithGoogle(requestDriveScope);
+      const fb = await loadFirebaseAuth();
+      const res = await fb.signInWithGoogle(requestDriveScope);
       if (res.redirected || !res.user) {
         showToast('Redirecting to Google sign-in…');
         return res;
@@ -641,7 +677,8 @@ export function useFontainerStore() {
       const fs = await firestoreSyncModulePromise;
       fs.clearFirestoreKnownCache(user?.uid);
     }
-    await signOutGoogle();
+    const fb = await loadFirebaseAuth();
+    await fb.signOutGoogle();
     setUser(null);
     setHasDriveToken(false);
     setCloudSynced(false);

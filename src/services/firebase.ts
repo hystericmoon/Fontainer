@@ -12,6 +12,13 @@ import {
 } from 'firebase/auth';
 import firebaseConfig from '../../firebase-applet-config.json';
 import { isTauriDesktop, startDesktopAuthSession } from './desktopFontActivator';
+import {
+  clearGoogleDriveAccessToken,
+  getGoogleDriveAccessToken,
+  setGoogleDriveAccessToken,
+} from './firebaseToken';
+
+export { clearGoogleDriveAccessToken, getGoogleDriveAccessToken };
 
 export const SCOPES = ['https://www.googleapis.com/auth/drive.readonly'];
 
@@ -36,8 +43,6 @@ export const firebaseApp = initializeApp({
 export const firestoreDatabaseId = firebaseConfig.firestoreDatabaseId;
 export const auth = getAuth(firebaseApp);
 
-// Strictly in-memory OAuth access token cache (never stored in localStorage/sessionStorage)
-let cachedDriveAccessToken: string | null = null;
 let isSigningIn = false;
 let redirectResultChecked = false;
 
@@ -111,9 +116,9 @@ export function subscribeAuth(
         if (!result) return;
         const credential = GoogleAuthProvider.credentialFromResult(result);
         if (credential?.accessToken) {
-          cachedDriveAccessToken = credential.accessToken;
+          setGoogleDriveAccessToken(credential.accessToken);
         }
-        onUserChange(result.user, Boolean(cachedDriveAccessToken));
+        onUserChange(result.user, Boolean(getGoogleDriveAccessToken()));
       })
       .catch(() => {
         // Ignore stale or missing redirect state
@@ -122,12 +127,12 @@ export function subscribeAuth(
 
   return onAuthStateChanged(auth, (user) => {
     if (!user) {
-      cachedDriveAccessToken = null;
+      clearGoogleDriveAccessToken();
       onUserChange(null, false);
       return;
     }
     if (!isSigningIn) {
-      onUserChange(user, Boolean(cachedDriveAccessToken));
+      onUserChange(user, Boolean(getGoogleDriveAccessToken()));
     }
   });
 }
@@ -153,9 +158,9 @@ export async function signInWithGoogle(
       );
       const result = await signInWithCredential(auth, cred);
       if (tokens.accessToken) {
-        cachedDriveAccessToken = tokens.accessToken;
+        setGoogleDriveAccessToken(tokens.accessToken);
       }
-      return { user: result.user, accessToken: cachedDriveAccessToken };
+      return { user: result.user, accessToken: getGoogleDriveAccessToken() };
     } finally {
       isSigningIn = false;
     }
@@ -174,9 +179,9 @@ export async function signInWithGoogle(
     const result = await signInWithPopup(auth, provider);
     const credential = GoogleAuthProvider.credentialFromResult(result);
     if (credential?.accessToken) {
-      cachedDriveAccessToken = credential.accessToken;
+      setGoogleDriveAccessToken(credential.accessToken);
     }
-    return { user: result.user, accessToken: cachedDriveAccessToken };
+    return { user: result.user, accessToken: getGoogleDriveAccessToken() };
   } catch (err) {
     const code = (err as { code?: string })?.code ?? '';
 
@@ -211,15 +216,7 @@ export async function signInWithGoogle(
   }
 }
 
-export function getGoogleDriveAccessToken(): string | null {
-  return cachedDriveAccessToken;
-}
-
-export function clearGoogleDriveAccessToken(): void {
-  cachedDriveAccessToken = null;
-}
-
 export async function signOutGoogle(): Promise<void> {
-  cachedDriveAccessToken = null;
+  clearGoogleDriveAccessToken();
   await signOut(auth);
 }

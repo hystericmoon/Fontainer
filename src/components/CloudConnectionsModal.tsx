@@ -25,7 +25,7 @@ import {
   pickNativeFolder,
   type DetectedLocalDriveFolder,
 } from '../services/desktopFontActivator';
-import { getGoogleDriveAccessToken } from '../services/firebase';
+import { getGoogleDriveAccessToken } from '../services/firebaseToken';
 import type { AdobeKitRecord, LibraryProvider } from '../types/font';
 import { GoogleSignInButton } from './GoogleSignInButton';
 
