@@ -27,7 +27,7 @@ export const SwissRulers: React.FC<SwissRulersProps> = ({
           SPEC {active.code} / 07 · {active.label.toUpperCase()}
         </div>
         <div className="h-24 w-px bg-[var(--rule-strong)]" />
-        <div ref={scrollPctRef} className="swiss-mono text-xs font-semibold text-[var(--vermilion)]">00%</div>
+        <div ref={scrollPctRef} className="swiss-mono text-xs font-semibold text-[var(--vermilion-text)]">00%</div>
       </aside>
 
       {/* Right vertical dot scene jump rail */}
@@ -49,7 +49,7 @@ export const SwissRulers: React.FC<SwissRulersProps> = ({
               <span
                 className={`swiss-mono text-xs transition-opacity duration-150 ${
                   isCurrent
-                    ? 'opacity-100 text-[var(--vermilion)] font-semibold'
+                    ? 'opacity-100 text-[var(--vermilion-text)] font-semibold'
                     : 'opacity-0 group-hover:opacity-100 text-[var(--ink-muted)]'
                 }`}
               >

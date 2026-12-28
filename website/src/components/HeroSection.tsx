@@ -27,12 +27,7 @@ export const HeroSection: React.FC<HeroSectionProps> = ({ onExplore, motionPause
 
       {/* Main asymmetric editorial hero — huge quiet paper space for 3D extruded glyphs */}
       <div className="my-auto py-10 lg:py-16 grid grid-cols-1 lg:grid-cols-12 gap-8 items-end">
-        <motion.div
-          initial={motionPaused ? false : { opacity: 0, y: 20 }}
-          animate={{ opacity: 1, y: 0 }}
-          transition={{ duration: 0.65, ease: [0.22, 1, 0.36, 1] }}
-          className="lg:col-span-8 space-y-6"
-        >
+        <div className="lg:col-span-8 space-y-6">
           <h1 className="swiss-display max-w-[11ch]">
             Typography{' '}
             <span className="swiss-serif italic font-normal text-[var(--vermilion)]">in</span>{' '}
@@ -71,7 +66,7 @@ export const HeroSection: React.FC<HeroSectionProps> = ({ onExplore, motionPause
               <ArrowUpRight className="w-4 h-4" />
             </a>
           </div>
-        </motion.div>
+        </div>
 
         {/* Right architectural index card */}
         <motion.div
@@ -83,7 +78,7 @@ export const HeroSection: React.FC<HeroSectionProps> = ({ onExplore, motionPause
           <div className="swiss-paper-card rounded-2xl p-5 space-y-4">
             <div className="flex items-center justify-between border-b border-[var(--rule)] pb-2.5">
               <span className="swiss-mono text-xs text-[var(--ink-muted)]">RELEASE SHEET</span>
-              <span className="swiss-mono text-xs font-semibold text-[var(--vermilion)]">v{APP_VERSION}</span>
+              <span className="swiss-mono text-xs font-semibold text-[var(--vermilion-text)]">v{APP_VERSION}</span>
             </div>
             <dl className="space-y-2.5 text-xs">
               <div className="flex items-center justify-between gap-4">

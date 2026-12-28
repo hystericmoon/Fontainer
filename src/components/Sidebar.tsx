@@ -169,7 +169,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
     `text-[11px] font-code tabular-nums shrink-0 ${
       active
         ? 'text-white/75 dark:text-neutral-900/70'
-        : 'text-neutral-500 dark:text-neutral-400'
+        : 'text-neutral-600 dark:text-neutral-400'
     }`;
 
   const coreItems: Array<{
@@ -243,7 +243,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
       <nav aria-label="Font Collections" className="flex-1 overflow-y-auto px-2.5 py-3 space-y-5">
         {/* Core Catalog */}
         <section aria-label="Catalog">
-          <div className="px-2.5 mb-1.5 text-[11px] font-semibold text-neutral-500 dark:text-neutral-400">
+          <div className="px-2.5 mb-1.5 text-[11px] font-semibold text-neutral-600 dark:text-neutral-400">
             Library
           </div>
           <ul className="space-y-0.5">
@@ -274,7 +274,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
         {/* Synced Font Libraries */}
         <section aria-label="Font Libraries">
           <div className="px-2.5 mb-1.5 flex items-center justify-between">
-            <span className="text-[11px] font-semibold text-neutral-500 dark:text-neutral-400">
+            <span className="text-[11px] font-semibold text-neutral-600 dark:text-neutral-400">
               Font Libraries
             </span>
             <button
@@ -388,7 +388,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
         {/* Smart Lists */}
         <section aria-label="Smart Lists">
           <div className="px-2.5 mb-1.5 flex items-center justify-between">
-            <span className="text-[11px] font-semibold text-neutral-500 dark:text-neutral-400">
+            <span className="text-[11px] font-semibold text-neutral-600 dark:text-neutral-400">
               Smart Lists
             </span>
             <button
@@ -447,7 +447,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
         {/* User Font Lists */}
         <section aria-label="Font Lists">
           <div className="px-2.5 mb-1.5 flex items-center justify-between">
-            <span className="text-[11px] font-semibold text-neutral-500 dark:text-neutral-400">
+            <span className="text-[11px] font-semibold text-neutral-600 dark:text-neutral-400">
               Font Lists
             </span>
             <button
@@ -599,7 +599,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
             <Plug className="w-3.5 h-3.5 shrink-0" />
             <span className="truncate">Connect Drives &amp; Adobe</span>
           </span>
-          <span className="text-[10px] font-code text-neutral-500 dark:text-neutral-400 shrink-0">
+          <span className="text-[10px] font-code text-neutral-600 dark:text-neutral-400 shrink-0">
             Live
           </span>
         </button>
@@ -614,7 +614,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
               <Wand2 className="w-3.5 h-3.5 text-neutral-500" />
               <span>Auto-Activate Missing</span>
             </span>
-            <span className="text-[10px] font-code text-neutral-400 dark:text-neutral-500">
+            <span className="text-[10px] font-code text-neutral-600 dark:text-neutral-400">
               Figma/CC
             </span>
           </button>
@@ -632,7 +632,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
             className={`font-code tabular-nums text-[11px] ${
               duplicateCount > 0
                 ? 'text-amber-600 dark:text-amber-400'
-                : 'text-emerald-600 dark:text-emerald-400'
+                : 'text-emerald-700 dark:text-emerald-400'
             }`}
           >
             {duplicateCount > 0 ? `${duplicateCount} found` : 'Clean'}
@@ -647,7 +647,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
             <Sparkles className="w-3.5 h-3.5 text-neutral-500" />
             <span>Compare Tray</span>
           </span>
-          <span className="font-code tabular-nums text-[11px] text-neutral-400 dark:text-neutral-500">
+          <span className="font-code tabular-nums text-[11px] text-neutral-600 dark:text-neutral-400">
             {compareCount} pinned
           </span>
         </button>
@@ -771,7 +771,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
               <Download className="w-3.5 h-3.5 text-neutral-500" />
               <span>Desktop App</span>
             </span>
-            <span className="text-[10px] font-code text-neutral-500 dark:text-neutral-400">
+            <span className="text-[10px] font-code text-neutral-600 dark:text-neutral-400">
               Mac / Win
             </span>
           </button>

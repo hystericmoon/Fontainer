@@ -45,7 +45,7 @@ export const CloudHubSection: React.FC = () => {
                 <div className="flex items-center gap-3 min-w-0">
                   <span
                     className={`swiss-mono text-xs ${
-                      isActive ? 'text-[var(--vermilion)] font-semibold' : 'text-[var(--ink-muted)]'
+                      isActive ? 'text-[#ff7a5c] font-semibold' : 'text-[var(--ink-muted)]'
                     }`}
                   >
                     {provider.code}
@@ -73,7 +73,7 @@ export const CloudHubSection: React.FC = () => {
               <Cloud className="w-4 h-4 text-[var(--vermilion)]" />
               <span>SOURCE {current.code} · {current.metaLabel}</span>
             </div>
-            <span className="swiss-mono text-xs px-2.5 py-1 rounded-full bg-[var(--vermilion-soft)] text-[var(--vermilion)] font-semibold">
+            <span className="swiss-mono text-xs px-2.5 py-1 rounded-full bg-[var(--vermilion-soft)] text-[var(--vermilion-text)] font-semibold">
               {current.badge}
             </span>
           </div>

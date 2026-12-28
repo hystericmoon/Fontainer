@@ -146,7 +146,7 @@ export const InspectorPanel: React.FC<InspectorPanelProps> = ({
     return (
       <aside
         aria-label="Font Inspector"
-        className="w-[348px] shrink-0 h-full border-l border-[var(--color-border)] bg-[#F1F1F1] dark:bg-[#1B1B1B] flex items-center justify-center p-6 text-center text-[13px] text-neutral-500"
+        className="w-[348px] shrink-0 h-full border-l border-[var(--color-border)] bg-[#F1F1F1] dark:bg-[#1B1B1B] flex items-center justify-center p-6 text-center text-[13px] text-neutral-600 dark:text-neutral-400"
       >
         Select a font family to inspect metadata, AI pairings, OpenType features, and glyphs.
       </aside>
@@ -210,7 +210,7 @@ export const InspectorPanel: React.FC<InspectorPanelProps> = ({
             <h2 className="text-[15px] font-semibold text-[var(--color-text-primary)] truncate">
               {font.name}
             </h2>
-            <p className="text-[11px] text-neutral-500 dark:text-neutral-400 truncate mt-0.5">
+            <p className="text-[11px] text-neutral-600 dark:text-neutral-400 truncate mt-0.5">
               {font.foundry} · {font.styles.length} styles
             </p>
           </div>
@@ -253,14 +253,14 @@ export const InspectorPanel: React.FC<InspectorPanelProps> = ({
               >
                 AaBbCc 123
               </div>
-              <div className="mt-1.5 text-[11px] text-neutral-500 dark:text-neutral-400">
+              <div className="mt-1.5 text-[11px] text-neutral-600 dark:text-neutral-400">
                 {font.classification} · {font.width} · {font.isVariable ? 'Variable' : font.format}
               </div>
             </div>
 
             {/* Technical Metadata Table */}
             <section aria-label="Font Technical Details">
-              <h3 className="text-[11px] font-semibold text-neutral-500 dark:text-neutral-400 mb-2">
+              <h3 className="text-[11px] font-semibold text-neutral-600 dark:text-neutral-400 mb-2">
                 Details
               </h3>
               <dl className="divide-y divide-[var(--color-border)] border-t border-b border-[var(--color-border)]">
@@ -282,7 +282,7 @@ export const InspectorPanel: React.FC<InspectorPanelProps> = ({
                   ['Languages', font.languages.join(', ')],
                 ].map(([label, value]) => (
                   <div key={label} className="py-1.5 flex items-start justify-between gap-3">
-                    <dt className="text-neutral-500 dark:text-neutral-400 shrink-0">{label}</dt>
+                    <dt className="text-neutral-600 dark:text-neutral-400 shrink-0">{label}</dt>
                     <dd className="text-right text-[var(--color-text-primary)] font-medium break-words">
                       {value}
                     </dd>
@@ -293,7 +293,7 @@ export const InspectorPanel: React.FC<InspectorPanelProps> = ({
 
             {/* Tags Manager */}
             <section aria-label="Font Tags">
-              <h3 className="text-[11px] font-semibold text-neutral-500 dark:text-neutral-400 mb-2">
+              <h3 className="text-[11px] font-semibold text-neutral-600 dark:text-neutral-400 mb-2">
                 Tags
               </h3>
               <form
@@ -498,7 +498,7 @@ export const InspectorPanel: React.FC<InspectorPanelProps> = ({
 
             {/* Color Contrast Swatches */}
             <section aria-label="Specimen Colors">
-              <h3 className="text-[11px] font-semibold text-neutral-500 dark:text-neutral-400 mb-2">
+              <h3 className="text-[11px] font-semibold text-neutral-600 dark:text-neutral-400 mb-2">
                 Specimen Contrast
               </h3>
               <div className="grid grid-cols-3 gap-1.5">
@@ -612,7 +612,7 @@ export const InspectorPanel: React.FC<InspectorPanelProps> = ({
 
             {/* OpenType Features */}
             <section aria-label="OpenType Features">
-              <h3 className="text-[11px] font-semibold text-neutral-500 dark:text-neutral-400 mb-2">
+              <h3 className="text-[11px] font-semibold text-neutral-600 dark:text-neutral-400 mb-2">
                 OpenType Features
               </h3>
               <div className="space-y-1.5">

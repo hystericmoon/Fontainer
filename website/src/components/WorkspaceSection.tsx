@@ -144,6 +144,8 @@ export const WorkspaceSection: React.FC<WorkspaceSectionProps> = ({ motionPaused
                   <button
                     key={id}
                     type="button"
+                    aria-label={`${label} view`}
+                    aria-pressed={view === id}
                     onClick={() => setView(id)}
                     className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-md font-medium press-feedback min-h-[32px] ${
                       view === id
@@ -171,7 +173,7 @@ export const WorkspaceSection: React.FC<WorkspaceSectionProps> = ({ motionPaused
                 </div>
                 <div className="flex items-center justify-between px-2.5 py-2 rounded-lg text-[var(--ink-secondary)]">
                   <span>Activated</span>
-                  <span className="swiss-mono text-[var(--vermilion)] font-semibold">{activeCount}</span>
+                  <span className="swiss-mono text-[var(--vermilion-text)] font-semibold">{activeCount}</span>
                 </div>
                 <div className="flex items-center justify-between px-2.5 py-2 rounded-lg text-[var(--ink-secondary)]">
                   <span>Smart Lists</span>
@@ -246,7 +248,7 @@ export const WorkspaceSection: React.FC<WorkspaceSectionProps> = ({ motionPaused
                           }}
                           className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border text-xs font-semibold press-feedback min-h-[36px] ${
                             isOn
-                              ? 'border-[var(--vermilion)] bg-[var(--vermilion-soft)] text-[var(--vermilion)]'
+                              ? 'border-[var(--vermilion)] bg-[var(--vermilion-soft)] text-[var(--vermilion-text)]'
                               : 'border-[var(--rule-strong)] bg-[var(--paper-elevated)] text-[var(--ink-secondary)]'
                           }`}
                         >
@@ -287,7 +289,7 @@ export const WorkspaceSection: React.FC<WorkspaceSectionProps> = ({ motionPaused
                           onClick={() => toggleFont(font)}
                           className={`w-full py-2 rounded-lg border text-xs font-semibold press-feedback min-h-[36px] ${
                             isOn
-                              ? 'border-[var(--vermilion)] bg-[var(--vermilion-soft)] text-[var(--vermilion)]'
+                              ? 'border-[var(--vermilion)] bg-[var(--vermilion-soft)] text-[var(--vermilion-text)]'
                               : 'border-[var(--rule-strong)] bg-[var(--paper-elevated)] text-[var(--ink-secondary)]'
                           }`}
                         >
@@ -355,7 +357,7 @@ export const WorkspaceSection: React.FC<WorkspaceSectionProps> = ({ motionPaused
             className="swiss-paper-card rounded-2xl p-5 space-y-2"
           >
             <div className="flex items-center justify-between">
-              <span className="swiss-mono text-xs font-semibold text-[var(--vermilion)]">{card.num}</span>
+              <span className="swiss-mono text-xs font-semibold text-[var(--vermilion-text)]">{card.num}</span>
               <Sparkles className="w-3.5 h-3.5 text-[var(--ink-muted)]" />
             </div>
             <h3 className="text-base font-bold">{card.title}</h3>

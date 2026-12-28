@@ -382,7 +382,7 @@ export const Toolbar: React.FC<ToolbarProps> = ({
           <div className="flex items-center gap-2">
             <label
               htmlFor="preview-font-size"
-              className="text-[11px] font-code tabular-nums text-neutral-500 dark:text-neutral-400 w-9 text-right shrink-0"
+              className="text-[11px] font-code tabular-nums text-neutral-600 dark:text-neutral-400 w-9 text-right shrink-0"
             >
               {preview.fontSize}px
             </label>
@@ -404,7 +404,7 @@ export const Toolbar: React.FC<ToolbarProps> = ({
               htmlFor="preview-font-weight"
               onDoubleClick={() => onUpdatePreview({ fontWeight: 400 })}
               title={`Preview weight: ${preview.fontWeight ?? 400} (${getWeightLabel(preview.fontWeight ?? 400).name}) — double-click to reset`}
-              className="text-[11px] font-code tabular-nums text-neutral-500 dark:text-neutral-400 w-[74px] whitespace-nowrap text-right shrink-0 cursor-pointer select-none"
+              className="text-[11px] font-code tabular-nums text-neutral-600 dark:text-neutral-400 w-[74px] whitespace-nowrap text-right shrink-0 cursor-pointer select-none"
             >
               {preview.fontWeight ?? 400} {getWeightLabel(preview.fontWeight ?? 400).short}
             </label>
@@ -436,7 +436,7 @@ export const Toolbar: React.FC<ToolbarProps> = ({
                 className={`h-6 px-1.5 rounded-md text-[11px] font-medium transition-colors cursor-pointer ${
                   preview.textCase === c.id
                     ? 'bg-[#1b1b1b] text-white dark:bg-[#f1f1f1] dark:text-[#111111]'
-                    : 'text-neutral-500 dark:text-neutral-400 hover:text-neutral-900 dark:hover:text-neutral-100'
+                    : 'text-neutral-600 dark:text-neutral-400 hover:text-neutral-900 dark:hover:text-neutral-100'
                 }`}
               >
                 {c.label}
@@ -457,7 +457,7 @@ export const Toolbar: React.FC<ToolbarProps> = ({
                 className={`h-6 w-6 flex items-center justify-center rounded-md transition-colors cursor-pointer ${
                   preview.textAlign === a.id
                     ? 'bg-[#1b1b1b] text-white dark:bg-[#f1f1f1] dark:text-[#111111]'
-                    : 'text-neutral-500 dark:text-neutral-400 hover:text-neutral-900 dark:hover:text-neutral-100'
+                    : 'text-neutral-600 dark:text-neutral-400 hover:text-neutral-900 dark:hover:text-neutral-100'
                 }`}
               >
                 {a.icon}
@@ -468,7 +468,7 @@ export const Toolbar: React.FC<ToolbarProps> = ({
           <div className="hidden @3xl:block w-px h-4 bg-[var(--color-border)]" aria-hidden="true" />
 
           {/* Specimen Layout Mode (Line / Editorial / UI Card / Poster) */}
-          <label className="hidden @3xl:flex items-center text-[11px] text-neutral-500 dark:text-neutral-400">
+          <label className="hidden @3xl:flex items-center text-[11px] text-neutral-600 dark:text-neutral-400">
             <span className="sr-only">Specimen layout mode</span>
             <select
               aria-label="Specimen layout mode"
@@ -488,7 +488,7 @@ export const Toolbar: React.FC<ToolbarProps> = ({
           <div className="hidden @3xl:block w-px h-4 bg-[var(--color-border)]" aria-hidden="true" />
 
           {/* Sort Select */}
-          <label className="flex items-center gap-1.5 text-[11px] text-neutral-500 dark:text-neutral-400">
+          <label className="flex items-center gap-1.5 text-[11px] text-neutral-600 dark:text-neutral-400">
             <span className="sr-only">Sort fonts by</span>
             <select
               aria-label="Sort fonts"

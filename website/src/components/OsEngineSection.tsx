@@ -62,7 +62,7 @@ export const OsEngineSection: React.FC<OsEngineSectionProps> = ({ motionPaused }
                 onClick={() => setSessionOnly((v) => !v)}
                 className={`swiss-mono text-xs px-2.5 py-1 rounded-md border press-feedback ${
                   sessionOnly
-                    ? 'border-[var(--vermilion)] bg-[var(--vermilion-soft)] text-[var(--vermilion)]'
+                    ? 'border-[var(--vermilion)] bg-[var(--vermilion-soft)] text-[var(--vermilion-text)]'
                     : 'border-[var(--rule-strong)] text-[var(--ink-secondary)]'
                 }`}
               >
@@ -111,7 +111,7 @@ export const OsEngineSection: React.FC<OsEngineSectionProps> = ({ motionPaused }
           <div className="swiss-paper-card rounded-2xl p-6 sm:p-8 space-y-6">
             <div className="flex items-center justify-between swiss-mono text-xs text-[var(--ink-muted)]">
               <span>ACTIVATION PIPELINE</span>
-              <span className={hasActive ? 'text-[var(--vermilion)] font-semibold' : ''}>
+              <span className={hasActive ? 'text-[var(--vermilion-text)] font-semibold' : ''}>
                 {hasActive ? `${activatedIds.length} ACTIVE` : 'IDLE'}
               </span>
             </div>

@@ -85,7 +85,7 @@ export const EcosystemSection: React.FC = () => {
         <article className="swiss-paper-card rounded-2xl p-6 flex flex-col justify-between gap-5 hover-lift transition-all duration-200 scroll-ruler-drift">
           <div className="space-y-4">
             <div className="flex items-center justify-between">
-              <span className="swiss-mono text-xs text-[var(--vermilion)] font-semibold">01 · AI PAIRING</span>
+              <span className="swiss-mono text-xs text-[var(--vermilion-text)] font-semibold">01 · AI PAIRING</span>
               <Sparkles className="w-4 h-4 text-[var(--ink-muted)]" />
             </div>
             <h3 className="text-xl font-bold">Gemini + Local Pairing</h3>
@@ -142,7 +142,7 @@ export const EcosystemSection: React.FC = () => {
         <article className="swiss-paper-card rounded-2xl p-6 flex flex-col justify-between gap-5 hover-lift transition-all duration-200 border-[var(--rule-strong)]">
           <div className="space-y-4">
             <div className="flex items-center justify-between">
-              <span className="swiss-mono text-xs text-[var(--vermilion)] font-semibold">02 · FIGMA BRIDGE</span>
+              <span className="swiss-mono text-xs text-[var(--vermilion-text)] font-semibold">02 · FIGMA BRIDGE</span>
               <Wand2 className="w-4 h-4 text-[var(--ink-muted)]" />
             </div>
             <h3 className="text-xl font-bold">Figma Companion Plugin</h3>
@@ -160,7 +160,7 @@ export const EcosystemSection: React.FC = () => {
                   <span className="font-semibold truncate">{name}</span>
                   <span
                     className={`swiss-mono font-semibold shrink-0 ${
-                      figmaResolved ? 'text-emerald-700' : 'text-[var(--vermilion)]'
+                      figmaResolved ? 'text-emerald-700' : 'text-[var(--vermilion-text)]'
                     }`}
                   >
                     {figmaResolved ? '● Applied' : '○ Missing'}
@@ -194,7 +194,7 @@ export const EcosystemSection: React.FC = () => {
         <article className="swiss-paper-card rounded-2xl p-6 flex flex-col justify-between gap-5 hover-lift transition-all duration-200 scroll-ruler-drift">
           <div className="space-y-4">
             <div className="flex items-center justify-between">
-              <span className="swiss-mono text-xs text-[var(--vermilion)] font-semibold">03 · STACKS &amp; ICONS</span>
+              <span className="swiss-mono text-xs text-[var(--vermilion-text)] font-semibold">03 · STACKS &amp; ICONS</span>
               <Share2 className="w-4 h-4 text-[var(--ink-muted)]" />
             </div>
             <h3 className="text-xl font-bold">Share Stacks &amp; Icons</h3>
@@ -216,6 +216,7 @@ export const EcosystemSection: React.FC = () => {
                 <button
                   key={name}
                   type="button"
+                  aria-label={`Copy ${name} icon`}
                   title={`Copy <${name} />`}
                   onClick={() =>
                     copyText(`<${name} />`, () => {
@@ -225,7 +226,7 @@ export const EcosystemSection: React.FC = () => {
                   }
                   className={`aspect-square rounded-lg border flex flex-col items-center justify-center gap-1 press-feedback min-h-[48px] ${
                     copiedIcon === name
-                      ? 'border-[var(--vermilion)] bg-[var(--vermilion-soft)] text-[var(--vermilion)]'
+                      ? 'border-[var(--vermilion)] bg-[var(--vermilion-soft)] text-[var(--vermilion-text)]'
                       : 'border-[var(--rule)] bg-[var(--paper-elevated)] text-[var(--ink-secondary)] hover:text-[var(--ink)] hover:border-[var(--rule-strong)]'
                   }`}
                 >

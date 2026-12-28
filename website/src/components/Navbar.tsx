@@ -80,6 +80,7 @@ export const Navbar: React.FC<NavbarProps> = ({
             <button
               type="button"
               onClick={onToggleMotion}
+              aria-label={motionPaused ? 'Play motion' : 'Pause motion'}
               className="inline-flex items-center gap-1.5 px-2.5 sm:px-3 py-2 rounded-xl border border-[var(--rule-strong)] bg-[var(--paper-elevated)] text-xs font-medium text-[var(--ink-secondary)] hover:text-[var(--ink)] press-feedback min-h-[40px]"
               title={motionPaused ? 'Resume 3D and scroll animations' : 'Pause 3D and scroll animations'}
             >

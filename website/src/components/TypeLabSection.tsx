@@ -147,7 +147,7 @@ export const TypeLabSection: React.FC<TypeLabSectionProps> = ({ onWeightChange }
               <div className="space-y-2">
                 <div className="flex justify-between swiss-mono text-xs">
                   <span className="text-[var(--ink-muted)]">WEIGHT (wght)</span>
-                  <span className="font-semibold text-[var(--vermilion)]">{weight}</span>
+                  <span className="font-semibold text-[var(--vermilion-text)]">{weight}</span>
                 </div>
                 <input
                   type="range"
@@ -213,7 +213,7 @@ export const TypeLabSection: React.FC<TypeLabSectionProps> = ({ onWeightChange }
                       }`}
                     >
                       <div className="swiss-mono text-xs font-semibold">{opt.code}</div>
-                      <div className="text-xs opacity-80">{opt.sample}</div>
+                      <div className="text-xs text-[var(--ink-secondary)]">{opt.sample}</div>
                     </button>
                   );
                 })}
@@ -312,7 +312,7 @@ export const TypeLabSection: React.FC<TypeLabSectionProps> = ({ onWeightChange }
             {tab === 'compare' && (
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 my-auto">
                 <div className="rounded-xl border border-[var(--rule)] bg-[var(--paper)] p-5 space-y-2">
-                  <div className="swiss-mono text-xs text-[var(--vermilion)]">A · SERIF DISPLAY</div>
+                  <div className="swiss-mono text-xs text-[var(--vermilion-text)]">A · SERIF DISPLAY</div>
                   <div
                     className="text-3xl leading-tight"
                     style={{ fontFamily: 'var(--font-display-var)', fontWeight: weight }}

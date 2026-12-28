@@ -5,9 +5,10 @@
   --paper-elevated: #faf8f4;
   --paper-recessed: #eae5dc;
   --ink: #141416;
-  --ink-secondary: #52525b;
-  --ink-muted: #6b6b73;
+  --ink-secondary: #4a4a52;
+  --ink-muted: #52525a;
   --vermilion: #e6391a;
+  --vermilion-text: #b82910;
   --vermilion-soft: rgba(230, 57, 26, 0.1);
   --rule: rgba(20, 20, 22, 0.13);
   --rule-strong: rgba(20, 20, 22, 0.24);
@@ -101,7 +102,7 @@
   font-weight: 500;
   letter-spacing: 0.06em;
   text-transform: uppercase;
-  color: var(--vermilion);
+  color: var(--vermilion-text);
 }
 
 .swiss-display {
